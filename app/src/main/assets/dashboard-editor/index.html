@@ -126,6 +126,7 @@
         <button id="add-page">Add view</button>
         <button id="remove-page">Remove view</button>
         <button id="add-card">Add card</button>
+        <button id="paste-card">Paste card</button>
         <button id="add-apps" hidden>Add Apps card</button>
       </div>
       <details id="view-settings" class="view-settings"><summary>View layout &amp; template</summary>
@@ -152,6 +153,7 @@
       <h2>Card settings</h2>
       <p id="inspector-empty" class="hint">Select a card in the preview to edit it.</p>
       <div id="inspector-body" hidden>
+        <div class="controls"><button id="copy-card">Copy card</button></div>
         <nav id="card-sections" aria-label="Card settings sections">
           <button data-section="content" aria-controls="card-content" aria-pressed="true">Contents</button>
           <button data-section="visibility" aria-controls="card-visibility" aria-pressed="false">Visibility</button>
@@ -212,5 +214,19 @@
   </main>
   </section>
   </div>
+  <dialog id="card-transfer" aria-labelledby="card-transfer-title">
+    <form id="card-transfer-form">
+      <h2 id="card-transfer-title">Paste card</h2>
+      <p id="card-transfer-help" class="hint"></p>
+      <label for="card-transfer-text">HAL card JSON</label>
+      <textarea id="card-transfer-text" spellcheck="false" rows="14"></textarea>
+      <p id="card-transfer-status" role="status" aria-live="polite"></p>
+      <div class="controls">
+        <button id="card-transfer-copy" type="button">Copy text</button>
+        <button id="card-transfer-add" type="submit">Add to this view</button>
+        <button id="card-transfer-close" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

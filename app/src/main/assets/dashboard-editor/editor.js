@@ -919,6 +919,97 @@ $("remove-page").onclick = () => {
   edit(() => { layout().pages.splice(pageIndex, 1); pageIndex = Math.max(0, pageIndex - 1); selected = null; });
 };
 $("add-card").onclick = () => addCard();
+const transferDialog = $("card-transfer");
+let transferGeneration = 0;
+// Native close events are queued and may arrive after the next dialog has opened.
+// Invalidate synchronously, so closing one transfer cannot cancel a later request.
+const closeCardTransfer = () => { transferGeneration++; transferDialog.close(); };
+transferDialog.addEventListener("cancel", () => { transferGeneration++; });
+$("card-transfer-close").onclick = closeCardTransfer;
+function openCardTransfer(pasting) {
+  transferGeneration++;
+  $("card-transfer-title").textContent = pasting ? "Paste card" : "Copy card";
+  $("card-transfer-help").textContent = pasting
+    ? "Paste a HAL card below. It is added to this view's draft; Apply to TV saves it. Existing friendly names win conflicts. An Apps card requires no other Apps card. A copied Home target replaces the current Home target."
+    : "Copy this text and use Paste card on another HAL. It includes this card's settings and relevant friendly names, including unapplied edits. Integration logins and images are not included.";
+  $("card-transfer-text").value = "";
+  $("card-transfer-text").readOnly = !pasting;
+  $("card-transfer-status").textContent = "";
+  $("card-transfer-copy").hidden = pasting;
+  $("card-transfer-copy").disabled = true;
+  $("card-transfer-add").hidden = !pasting;
+  $("card-transfer-add").disabled = false;
+  transferDialog.showModal();
+  $("card-transfer-text").focus();
+  return transferGeneration;
+}
+$("paste-card").onclick = () => openCardTransfer(true);
+$("copy-card").onclick = async () => {
+  const card = active();
+  if (!card) return;
+  const source = { format: "hal-card", version: 1, card: copy(card), names: copy(layout().names || {}), aliases: copy(layout().aliases || {}) };
+  const generation = openCardTransfer(false);
+  $("card-transfer-status").textContent = "Preparing card…";
+  try {
+    const portable = await request("card/preview", source);
+    if (!transferDialog.open || generation !== transferGeneration) return;
+    $("card-transfer-text").value = JSON.stringify(portable, null, 2);
+    $("card-transfer-text").select();
+    $("card-transfer-copy").disabled = false;
+    $("card-transfer-status").textContent = "Ready to copy.";
+  } catch (error) {
+    if (transferDialog.open && generation === transferGeneration) $("card-transfer-status").textContent = "Could not copy card. " + error.message;
+  }
+};
+$("card-transfer-copy").onclick = async () => {
+  const field = $("card-transfer-text");
+  const generation = transferGeneration;
+  field.focus(); field.select();
+  let copied = false;
+  try { copied = document.execCommand("copy"); } catch { /* Manual selection works on local HTTP too. */ }
+  if (!copied && navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(field.value); copied = true; } catch { /* Keep selected text. */ }
+  }
+  if (transferDialog.open && generation === transferGeneration) $("card-transfer-status").textContent = copied
+    ? "Card copied. Use Paste card on the destination HAL."
+    : "Text selected. Press Ctrl+C or Cmd+C to copy it.";
+};
+$("card-transfer-form").onsubmit = async event => {
+  event.preventDefault();
+  const generation = transferGeneration;
+  const targetLayout = layout(), targetPage = page();
+  const field = $("card-transfer-text");
+  $("card-transfer-add").disabled = true;
+  field.readOnly = true;
+  try {
+    const portable = await request("card/preview", JSON.parse(field.value));
+    if (!transferDialog.open || generation !== transferGeneration) return;
+    if (layout() !== targetLayout || page() !== targetPage) throw new Error("The destination view changed. Close this dialog and paste again.");
+    const card = portable.card;
+    card.id = newId();
+    if (card.apps && layout().pages.some(view => view.cards.some(item => item.apps))) throw new Error("This HAL already has an Apps card. Remove it before pasting another.");
+    if (page().cards.length >= 150) throw new Error("This view has reached its card limit.");
+    const position = fits(card) ? { x: card.x, y: card.y } : findSpace(card);
+    if (!position) throw new Error("There is no room for this card. Add columns or choose another view.");
+    const conflicts = Object.keys(portable.aliases || {}).filter(id => Object.hasOwn(layout().aliases || {}, id) && layout().aliases[id] !== portable.aliases[id]);
+    edit(() => {
+      if (card.focusOnHome) for (const view of layout().pages) for (const item of view.cards) item.focusOnHome = false;
+      // Object spread defines own properties, including arbitrary JSON keys, without invoking prototype setters.
+      layout().names = { ...portable.names, ...layout().names };
+      layout().aliases = { ...portable.aliases, ...layout().aliases };
+      if (card.apps) layout().appsConfigured = true;
+      page().cards.push(Object.assign(card, position));
+      selected = card.id;
+    });
+    closeCardTransfer();
+    revealCard(card);
+    say("Card added to this view's draft. Apply to update the TV." + (conflicts.length ? " Existing friendly names were kept." : ""));
+  } catch (error) {
+    if (transferDialog.open && generation === transferGeneration) $("card-transfer-status").textContent = "Could not paste card. " + error.message;
+  } finally {
+    if (transferDialog.open && generation === transferGeneration) { field.readOnly = false; $("card-transfer-add").disabled = false; }
+  }
+};
 $("add-apps").onclick = () => addCard({ title: "Apps", w: visibleColumns(page()), h: 4, entities: [], apps: [], appsPerRow: 4 });
 $("app-choice").onchange = () => { $("add-app").disabled = !$("app-choice").value; };
 $("add-app").onclick = () => {

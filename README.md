@@ -39,7 +39,7 @@ The gear menu has only **Android TV** and **Enable Web Editor**. Enable the edit
 
 | Section | Configuration |
 | --- | --- |
-| Dashboard | Home views, templates, cards, entities, Apps selection/order, layout and visibility |
+| Dashboard | Home views, templates, cards, card copy/paste, entities, Apps selection/order, layout and visibility |
 | Backgrounds | Video library/playlists, shuffle/random starts/timing/dimming; slideshow enabled/source/country/subscriptions; image uploads |
 | Appearance | Glass/Glass Dark/Calm, base/focused/unfocused/popup opacity, popup columns, Apps collapse, UI color cycling |
 | Weather | Independent Off / Hourly / 5-day / Hourly + 5-day choices for dashboard overview, card popup and screensaver |
@@ -73,6 +73,8 @@ One player moves its output between the dashboard and screensaver, continuing pl
 Under **Playback & dimming**, set **Dashboard background dimming (%)** and **Screensaver background dimming (%)** independently from 0% (clear) to 100% (black). They affect images and videos, keeping controls and the widget readable; the default values preserve the previous gradient shading.
 
 ## Screensaver
+
+With a screensaver forecast enabled, the clock/weather bubble shows the date above a single row with time and a compact current-weather icon/text group, right-aligned with the forecast below. The bubble fits its contents rather than stretching to its maximum width. When screensaver forecasts are Off, current weather returns to its own full-width row below the clock. Forecasts have extra space below their separator. Hourly timestamps retain **:00** at 60% of the hour size, with space between complete timestamps; 12-hour mode also retains AM/PM.
 
 Select **HAL Artwork** in Android TV’s screensaver settings. The web UI’s **Backgrounds → Open screensaver settings on TV** opens that screen where supported. Android controls its activation delay, app return and sleep behavior; video apps can keep their own playback visible. HAL no longer has a separate built-in idle mode or custom activation timer, and old saved HAL timeout values are ignored. The existing **HAL Cameras** screensaver remains a separate choice and existing system selections are preserved.
 
@@ -108,6 +110,7 @@ On the TV, open the Settings cog and turn on **Enable Web Editor**. Scan the QR 
 - **Contents:** choose entities using search, Room and Type filters, or manual IDs. Expand **Friendly name & row settings** to rename an entity throughout Home or add a subheading. Clear headings to hide them. Adjacent ordinary items marked **Half width** share a row; weather, gauges, graphs, and dedicated media panels stay full width.
 - **Visibility:** use the card's top-level section for the whole card, or an item's own disclosure for a row or app tile. Enter raw HA states such as `on` or `playing`, without quotes. Combine **Is any of** and **Is none of** with nested groups. Hidden items can release their space or leave an empty slot. Hidden whole cards keep their grid positions. Conditional items remain editable in the browser preview.
 - **Apps:** select and order apps in the Home-only Apps card and set tiles per row. **All apps** opens the app drawer. Under Layout, **Focus on Home press** can designate one card across all Home views.
+- **Copy a card between TVs:** select a card and choose **Copy card → Copy text**. On the other HAL, open the destination view, choose **Paste card**, paste the JSON, and select **Add to this view**, then **Apply to TV**. You can select the text and copy manually if the browser blocks automatic copying. The snippet includes the card's draft settings, row/app visibility, headings, sizing, Home target and relevant friendly names. Existing destination names/overrides are kept on conflicts. The new card gets a new ID and a free position; if its size does not fit, make room or choose another view. A copied Home target replaces the previous target. Only one Apps card is allowed across Home views. Referenced entities and apps must exist on the destination TV/integration to work; logins, images and TV-wide appearance settings are not transferred.
 
 HAL refreshes the app list when apps are installed, updated, removed or enabled/disabled. Your saved selection and order stay separate from the installed-app list; returning Home reuses an unchanged catalog.
 

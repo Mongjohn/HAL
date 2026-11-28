@@ -30,9 +30,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,38 +88,79 @@ private fun DriftingClock(weather: HaEntity?, players: List<ScreensaverMediaPlay
     val colors = MaterialTheme.colorScheme
     val ink = colors.onSurface.copy(alpha = 0.78f)
     val secondary = colors.onSurfaceVariant.copy(alpha = 0.82f)
+    val forecast = LocalScreensaverForecast.current
+    val available = weather?.takeIf { it.state !in setOf("unknown", "unavailable", "") }
+    @Composable fun Clock() {
+        Text(timeFormat.format(now), color = ink, fontSize = 68.sp, lineHeight = 74.sp,
+            fontWeight = FontWeight.Light, letterSpacing = (-2).sp, maxLines = 1)
+    }
+    @Composable fun CurrentWeather(compact: Boolean) {
+        Row(if (compact) Modifier else Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 14.dp)) {
+            MdiIcon(weatherIcon(available?.state), size = if (compact) 26.dp else 42.dp, color = secondary)
+            Column(Modifier.weight(1f, fill = !compact).then(if (compact) Modifier.width(IntrinsicSize.Max) else Modifier),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalAlignment = if (compact) Alignment.End else Alignment.Start) {
+                val align = if (compact) TextAlign.End else TextAlign.Start
+                if (available != null) {
+                    val temperature = available.temperature?.let { "${it.roundToInt()}${available.temperatureUnit ?: "°"}" }
+                    if (temperature != null) Text(temperature, color = ink, fontSize = if (compact) 21.sp else 28.sp,
+                        fontWeight = FontWeight.Light, maxLines = 1)
+                    Text(weatherLabel(available.state) ?: available.reading, color = secondary,
+                        modifier = Modifier.fillMaxWidth(), textAlign = align, fontSize = if (compact) 11.sp else 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(available.name, color = secondary.copy(alpha = 0.65f), modifier = Modifier.fillMaxWidth(),
+                        textAlign = align, fontSize = if (compact) 9.sp else 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else Text("Weather unavailable", color = secondary, textAlign = align,
+                    fontSize = if (compact) 11.sp else 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
     @Composable fun ClockWeather() {
         Column(Modifier.fillMaxWidth().cycleUiColors(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(dateFormat.format(now), color = secondary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(timeFormat.format(now), color = ink, fontSize = 68.sp, lineHeight = 74.sp,
-                fontWeight = FontWeight.Light, letterSpacing = (-2).sp, maxLines = 1)
-            Spacer(Modifier.height(4.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.onSurface.copy(alpha = 0.08f)))
-            Spacer(Modifier.height(6.dp))
-            val available = weather?.takeIf { it.state !in setOf("unknown", "unavailable", "") }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                MdiIcon(weatherIcon(available?.state), size = 42.dp, color = secondary)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (available != null) {
-                        val temperature = available.temperature?.let { "${it.roundToInt()}${available.temperatureUnit ?: "°"}" }
-                        if (temperature != null) Text(temperature, color = ink, fontSize = 28.sp, fontWeight = FontWeight.Light)
-                        Text(weatherLabel(available.state) ?: available.reading, color = secondary, fontSize = 14.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(available.name, color = secondary.copy(alpha = 0.65f), fontSize = 11.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    } else Text("Weather unavailable", color = secondary, fontSize = 14.sp)
-                }
+            if (forecast != ForecastDisplay.Off) {
+                ClockWeatherRow(clock = { Clock() }, weather = { CurrentWeather(true) })
+            } else {
+                Clock()
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(colors.onSurface.copy(alpha = 0.08f)))
+                Spacer(Modifier.height(6.dp))
+                CurrentWeather(false)
             }
             if (available != null && connection.status == HaStatus.Connected) {
                 ExtendedWeatherForecast(connection.hourly[available.id], connection.daily[available.id],
-                    LocalScreensaverForecast.current, compact = true,
-                    precipitationUnit = available.attributes.optString("precipitation_unit", "mm"))
+                    forecast, compact = true,
+                    precipitationUnit = available.attributes.optString("precipitation_unit", "mm"), dividerSpacing = 18.dp)
             }
         }
     }
     MovingScreensaverBubbles(players, connection, motion) {
         ScreensaverBubble(Modifier.width(IntrinsicSize.Max)) {
             Box(Modifier.padding(horizontal = 26.dp, vertical = 22.dp)) { ClockWeather() }
+        }
+    }
+}
+
+/** Keep time and smaller weather on one row within the original 350 dp bubble budget. */
+@Composable
+private fun ClockWeatherRow(clock: @Composable () -> Unit, weather: @Composable () -> Unit) {
+    Layout(modifier = Modifier.fillMaxWidth(), content = { clock(); weather() }) { children, constraints ->
+        val budget = minOf(constraints.maxWidth, 298.dp.roundToPx()).coerceAtLeast(1)
+        val gap = minOf(12.dp.roundToPx(), budget / 8)
+        val weatherBox = children[1].measure(Constraints(maxWidth = minOf(112.dp.roundToPx(), budget / 2)))
+        val time = children[0].measure(Constraints())
+        val scale = minOf(1f, (budget - weatherBox.width - gap).coerceAtLeast(1).toFloat() / time.width.coerceAtLeast(1))
+        val timeHeight = kotlin.math.ceil(time.height * scale).toInt()
+        val naturalWidth = (kotlin.math.ceil(time.width * scale).toInt() + gap + weatherBox.width).coerceAtMost(budget)
+        val width = naturalWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = maxOf(timeHeight, weatherBox.height)
+        layout(width, height) {
+            time.placeWithLayer(0, (height - timeHeight) / 2) {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = scale; scaleY = scale
+            }
+            weatherBox.placeRelative(width - weatherBox.width, (height - weatherBox.height) / 2)
         }
     }
 }
