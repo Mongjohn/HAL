@@ -294,5 +294,9 @@ input[type=checkbox] { width: 18px; height: 18px; min-width: 18px; }
 #backgrounds-panel > .section-heading h2 { font-size: 25px; letter-spacing: -.025em; }
 #backgrounds-panel { max-width: 1320px; }
 #tv-action-status:empty { display: none; }
+#card-transfer { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; color: inherit; background: #172331; border: 1px solid #506f91; border-radius: 12px; padding: 22px; box-sizing: border-box; }
+#card-transfer::backdrop { background: #0009; }
+#card-transfer-text { display: block; width: 100%; box-sizing: border-box; resize: vertical; font: 13px/1.5 monospace; margin-block: 10px; padding: 12px; color: #e3ecf7; background: #0c151e; border: 1px solid #506f91; border-radius: 6px; }
+#card-transfer-status { white-space: pre-wrap; overflow-wrap: anywhere; }
 #tv-action-status:not(:empty) { padding: 12px 16px; border: 1px solid #506f91; border-radius: 8px; background: #20334b; }
 .config-section + .config-section { margin-top: 28px; }

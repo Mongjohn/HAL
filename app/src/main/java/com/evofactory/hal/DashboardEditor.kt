@@ -162,7 +162,7 @@ private class DashboardEditorServer(
         }
         val read = session.method == Method.GET && session.uri in listOf("/api/state", "/api/catalog", "/api/settings/options", "/api/videos", "/api/config")
         val write = session.method == Method.POST && session.uri in listOf("/api/apply", "/api/restore",
-            "/api/settings/export", "/api/settings/preview", "/api/settings/import", "/api/videos", "/api/config")
+            "/api/settings/export", "/api/settings/preview", "/api/settings/import", "/api/videos", "/api/config", "/api/card/preview")
         if (!read && !write) return error(Response.Status.NOT_FOUND, "Page not found.")
         val settingsRequest = session.uri.startsWith("/api/settings/")
 
@@ -197,6 +197,8 @@ private class DashboardEditorServer(
                 (e as? IllegalArgumentException)?.message ?: "The integration could not be connected or the settings could not be confirmed. Check the connection and login, then reload this section."
                 else if (session.uri == "/api/videos")
                 (e as? IllegalArgumentException)?.message ?: "The video library could not be saved. Check the links and reload if another editor changed it."
+                else if (session.uri == "/api/card/preview")
+                (e as? IllegalArgumentException)?.message ?: "Paste valid HAL card JSON copied from Card settings."
                 else if (settingsRequest) "Check that the file contains valid HAL settings and that the selection is current."
                 else "The dashboard could not be saved. Check the card positions and sizes."
             error(Response.Status.BAD_REQUEST, message)
@@ -322,6 +324,9 @@ internal fun DashboardEditor(
                             JSONObject().put("saved", true).put("settings", saved.toJson())
                         }
                         "/api/state" -> if (loading) JSONObject().put("loading", true) else state()
+                        "/api/card/preview" -> withContext(editorWorker) {
+                            normalizeCardTransfer(requireNotNull(body))
+                        }
                         "/api/settings/options" -> {
                             val saved = currentExport()
                             withContext(editorWorker) { JSONObject().put("choices", settingsChoices(saved)) }

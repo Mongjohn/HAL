@@ -18,7 +18,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import java.time.LocalDate
@@ -93,7 +96,8 @@ internal fun hourlyForecast(hourly: List<HaForecast>?, now: ZonedDateTime): List
 
 @Composable
 internal fun ExtendedWeatherForecast(hourly: List<HaForecast>?, daily: List<HaForecast>?,
-    mode: ForecastDisplay = LocalDashboardForecast.current, compact: Boolean = false, precipitationUnit: String = "mm") {
+    mode: ForecastDisplay = LocalDashboardForecast.current, compact: Boolean = false, precipitationUnit: String = "mm",
+    dividerSpacing: androidx.compose.ui.unit.Dp = 10.dp) {
     if (mode == ForecastDisplay.Off) return
     val current by produceVisibleState(ZonedDateTime.now()) {
         while (true) { value = ZonedDateTime.now(); kotlinx.coroutines.delay(60_000) }
@@ -104,30 +108,43 @@ internal fun ExtendedWeatherForecast(hourly: List<HaForecast>?, daily: List<HaFo
     val showDays = mode.showsDaily && days.isNotEmpty()
     if (!showHours && !showDays) return
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(dividerSpacing)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(color.copy(alpha = 0.25f)))
-        if (showHours) HourlyForecastRow(hours, compact, precipitationUnit)
-        if (showHours && showDays) Box(Modifier.fillMaxWidth().height(1.dp).background(color.copy(alpha = 0.12f)))
-        if (showDays) DailyForecastRow(days, current.toLocalDate(), compact)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (showHours) HourlyForecastRow(hours, compact, precipitationUnit)
+            if (showHours && showDays) Box(Modifier.fillMaxWidth().height(1.dp).background(color.copy(alpha = 0.12f)))
+            if (showDays) DailyForecastRow(days, current.toLocalDate(), compact)
+        }
     }
 }
 
 @Composable
 private fun HourlyForecastRow(hours: List<HaForecast>, compact: Boolean, precipitationUnit: String) {
-    val format = DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "ha")
+    val format = hourlyForecastTimeFormat(DateFormat.is24HourFormat(LocalContext.current))
     val colors = MaterialTheme.colorScheme
     val rains = hours.map { rain(it, precipitationUnit) }
     Row(Modifier.fillMaxWidth().semantics { contentDescription = "Hourly forecast" }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         hours.forEachIndexed { index, hour ->
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(hour.time?.format(format).orEmpty(), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+                Text(hourlyForecastLabel(hour.time?.format(format).orEmpty()), style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant, maxLines = 1)
                 MdiIcon(weatherIcon(hour.condition), size = if (compact) 18.dp else 22.dp, color = colors.onSurfaceVariant)
                 Text(hour.temperature?.let(::degrees) ?: "—", style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
                 if (rains.any { it != null }) Text(rains[index].orEmpty(), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
         }
     }
+}
+
+/** Keep the complete timestamp, with minutes/period secondary to the hour. */
+internal fun hourlyForecastTimeFormat(use24Hour: Boolean, locale: Locale = Locale.getDefault()): DateTimeFormatter =
+    DateTimeFormatter.ofPattern(if (use24Hour) "HH:mm" else "h:mm a", locale)
+
+internal fun hourlyForecastLabel(time: String) = buildAnnotatedString {
+    append(time)
+    val minutes = time.indexOf(':')
+    if (minutes >= 0) addStyle(SpanStyle(fontSize = 0.6.em), minutes, time.length)
 }
 
 @Composable

@@ -184,6 +184,66 @@ async function configurationChecks() {
   return 'passed';
 }
 
+async function cardTransferChecks() {
+  const el = id => document.getElementById(id);
+  const expect = (value, message) => { if (!value) throw new Error(message); };
+  const wait = async read => { for (let i = 0; i < 200; i++) { if (read()) return; await new Promise(r => setTimeout(r, 25)); } throw new Error('Card transfer UI timeout: '+el('card-transfer-status').textContent); };
+  const state = () => JSON.stringify(layout());
+  const count = () => page().cards.length;
+  const initial = state(), initialCount = count();
+  const source = {format:'hal-card',version:1,card:{id:'source',title:'Entré æøå <img src=x>',x:0,y:0,w:1,h:2,
+    entities:['light.entry'],gauges:{},graphs:{},subtitles:{0:'Étage'},halfWidthItems:[0],focusOnHome:true,
+    visibility:{condition:'state',entity:'switch.enabled',state:['on']},
+    itemVisibility:{0:{keepSpace:true,rule:{condition:'state',entity:'binary_sensor.door',state:['off']}}}},
+    names:{'light.entry':'Entry'},aliases:{'light.entry':'Lampe æøå'}};
+  const open = text => {el('paste-card').click();el('card-transfer-text').value=text;};
+  const submit = () => el('card-transfer-form').requestSubmit();
+  open('{bad json'); submit();
+  await wait(() => el('card-transfer-status').textContent.includes('Could not paste'));
+  expect(state()===initial,'invalid JSON changed draft');
+  el('card-transfer-text').value=JSON.stringify(source);submit();
+  await wait(() => !el('card-transfer').open);
+  expect(count()===initialCount+1,'card was not added');
+  const first=active();
+  expect(first.id!=='source' && first.focusOnHome,'copied identity/home target');
+  expect(first.subtitles[0]==='Étage' && first.itemVisibility[0].keepSpace,'row settings were lost');
+  expect(layout().aliases['light.entry']==='Lampe æøå','friendly name lost');
+  expect(document.querySelectorAll('#grid img').length===0,'card title injected HTML');
+  el('copy-card').click();
+  await wait(() => !el('card-transfer-copy').disabled);
+  const exported=JSON.parse(el('card-transfer-text').value);
+  expect(exported.format==='hal-card' && exported.card.title===source.card.title,'copy envelope');
+  expect(exported.aliases['light.entry']==='Lampe æøå','copy omitted aliases');
+  el('card-transfer-copy').click();
+  expect(el('card-transfer-status').textContent.includes('copied') || el('card-transfer-status').textContent.includes('selected'),'HTTP copy fallback');
+  el('card-transfer-close').click();
+  source.aliases['light.entry']='Conflicting name';open(JSON.stringify(source));submit();
+  await wait(() => !el('card-transfer').open);
+  expect(active().id!==first.id && !overlaps(active(),first),'paste identity/overlap');
+  expect(layout().pages.flatMap(p=>p.cards).filter(c=>c.focusOnHome).length===1,'duplicate Home targets');
+  expect(layout().aliases['light.entry']==='Lampe æøå','paste overwrote destination alias');
+  el('undo').click();expect(count()===initialCount+1 && active()?.id!==source.card.id,'paste undo failed');
+  const before=state();
+  await fetch('/__card-fail');open(JSON.stringify(source));submit();
+  await wait(() => el('card-transfer-status').textContent.includes('Could not paste'));
+  expect(state()===before && el('card-transfer-text').value===JSON.stringify(source),'failed validation lost draft/text');
+  el('card-transfer-close').click();
+  await fetch('/__card-delay');open(JSON.stringify(source));submit();el('card-transfer-close').click();
+  await new Promise(r=>setTimeout(r,450));expect(state()===before,'cancelled paste changed draft');
+  const tooWide=structuredClone(source);tooWide.card.w=24;open(JSON.stringify(tooWide));submit();
+  await wait(()=>el('card-transfer-status').textContent.includes('no room'));
+  expect(state()===before,'oversize paste changed draft');el('card-transfer-close').click();
+  const apps={format:'hal-card',version:1,card:{id:'apps',title:'Apps',x:0,y:0,w:1,h:2,entities:[],apps:['dock:all_apps','missing.app'],appsPerRow:3},names:{},aliases:{}};
+  open(JSON.stringify(apps));submit();await wait(()=>!el('card-transfer').open);
+  expect(active().apps[1]==='missing.app' && active().appsPerRow===3,'Apps settings lost');
+  const withApps=state();open(JSON.stringify(apps));submit();
+  await wait(()=>el('card-transfer-status').textContent.includes('already has an Apps'));
+  expect(state()===withApps,'duplicate Apps card added');el('card-transfer-close').click();
+  open(JSON.stringify(source));
+  expect(el('card-transfer').scrollWidth<=el('card-transfer').clientWidth,'transfer dialog overflow');
+  return 'passed';
+}
+
 async function main() {
   let configuration = { revision: 'config-0', sections: {
     appearance: {theme:'Glass',baseOpacity:null,focusedOpacity:null,unfocusedOpacity:null,popupOpacity:null,popupColumns:1,collapse:'Off',cycleColors:false},
@@ -194,7 +254,7 @@ async function main() {
     frigate:{url:'https://frigate.local:8971',username:'viewer',passwordSaved:true,certificateSaved:true}
   }, choices:{services:['Netflix','Disney+'],cameraSeconds:[5,10,15,30,60],maxActions:5}, status:{version:'1.2.0',buildCode:17,builtAt:0,decoders:'H.264: 2',logBytes:1024,helperEnabled:false,helperRunning:false,homeAutoOff:false,watchNextAllowed:false,screensaver:{readable:true,enabled:true,component:'com.evofactory.hal/.ArtworkScreensaver'}} };
   let configSerial = 0, configUnconfirmed = false, configDelay = false, configFail = false, configReadDelay = false;
-  let saved, unconfirmed = false, loadFail = false;
+  let saved, unconfirmed = false, loadFail = false, cardFail = false, cardDelay = false;
   const reset = () => { saved = { schema: 4, revision: 0, shuffle: false, switchSeconds: 0, dashboardDim: 66, screensaverDim: 72, playlists: [], dashboardForecast: "off", screensaverForecast: "off", focusedCardOpacity: null, unfocusedCardOpacity: null, videos: [] }; unconfirmed = false; loadFail = false; };
   reset();
   const server = createServer(async (request, response) => {
@@ -207,6 +267,15 @@ async function main() {
     }
     response.setHeader('Content-Type', 'application/json');
     if (url === '/__reset') { reset(); return response.end('{}'); }
+    if (url === '/__card-fail') {cardFail=true;return response.end('{}');}
+    if (url === '/__card-delay') {cardDelay=true;return response.end('{}');}
+    if (url === '/api/card/preview') {
+      let raw='';for await(const chunk of request) raw+=chunk;
+      const body=JSON.parse(raw);
+      if(cardDelay){cardDelay=false;await sleep(300);}
+      if(cardFail || body.format!=='hal-card' || body.version!==1){cardFail=false;response.statusCode=400;return response.end('{"error":"Invalid HAL card"}');}
+      return response.end(JSON.stringify({format:'hal-card',version:1,card:body.card,names:body.names||{},aliases:body.aliases||{}}));
+    }
     if (url === '/__stale') { saved.revision++; return response.end('{}'); }
     if (url === '/__unconfirmed') { unconfirmed = true; return response.end('{}'); }
     if (url === '/__loadfail') { loadFail = true; return response.end('{}'); }
@@ -336,6 +405,12 @@ async function main() {
       assert.ok(await evaluate('Number(document.getElementById("h").value)')>oldTouchHeight,'touch card resize failed');
       await call('Emulation.setTouchEmulationEnabled',{enabled:false});
       console.log(`Dashboard mouse/touch checks passed at ${width}px`);
+      const cards=await call('Runtime.evaluate',{expression:'('+cardTransferChecks+')()',awaitPromise:true,returnByValue:true});
+      assert.equal(cards.result.value,'passed',cards.exceptionDetails?.exception?.description);
+      const transferPng=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      await fs.writeFile(path.resolve(`build/card-transfer-${width}.png`),Buffer.from(transferPng.data,'base64'));
+      await evaluate('document.getElementById("card-transfer-close").click()');
+      console.log(`Card transfer checks passed at ${width}px`);
     }
     await call('Browser.close', {});
   } finally { socket?.close(); browser.kill(); await new Promise(resolve => server.close(resolve)); }
