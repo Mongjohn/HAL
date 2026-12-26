@@ -98,7 +98,7 @@ private class DashboardEditorServer(
         fun Response.editorHeaders() = apply {
                 addHeader("Cache-Control", "no-store")
                 addHeader("X-Content-Type-Options", "nosniff")
-                addHeader("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+                addHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'")
                 closeConnection(true)
         }
         fun reply(status: Response.Status, message: String, mime: String = "application/json") =
@@ -118,6 +118,7 @@ private class DashboardEditorServer(
             "/editor.js" -> "editor.js" to "application/javascript"
             "/config.js" -> "config.js" to "application/javascript"
             "/videos.js" -> "videos.js" to "application/javascript"
+            "/settings-archive.js" -> "settings-archive.js" to "application/javascript"
             "/editor.css" -> "editor.css" to "text/css"
             else -> null
         }
@@ -138,6 +139,11 @@ private class DashboardEditorServer(
         if (session.uri == "/api/artwork" && session.method == Method.GET) {
             return reply(Response.Status.OK, localArtwork.listing().toString())
         }
+        if (session.uri == "/api/artwork/file" && session.method == Method.GET) {
+            val id = session.parameters["id"]?.singleOrNull().orEmpty()
+            val bytes = localArtwork.read(id) ?: return error(Response.Status.NOT_FOUND, "That uploaded image is no longer available.")
+            return newFixedLengthResponse(Response.Status.OK, "application/octet-stream", bytes.inputStream(), bytes.size.toLong()).editorHeaders()
+        }
         if (session.uri in listOf("/api/artwork/upload", "/api/artwork/delete") && session.method == Method.POST) {
             val length = headers["content-length"]?.toIntOrNull() ?: 0
             val upload = session.uri.endsWith("/upload")
@@ -148,12 +154,12 @@ private class DashboardEditorServer(
             return try {
                 val bytes = ByteArray(length)
                 DataInputStream(session.inputStream).readFully(bytes)
-                if (upload) {
-                    localArtwork.upload(bytes, headers["x-artwork-name"].orEmpty())
+                val uploaded = if (upload) {
+                    localArtwork.upload(bytes, headers["x-artwork-name"].orEmpty(), headers["x-artwork-id"])
                 } else if (!localArtwork.delete(bytes.decodeToString())) {
                     return error(Response.Status.NOT_FOUND, "That image has already been removed.")
-                }
-                reply(Response.Status.OK, localArtwork.listing().toString())
+                } else null
+                reply(Response.Status.OK, localArtwork.listing().put("uploadedId", uploaded?.id).put("created", uploaded?.created).toString())
             } catch (e: IllegalArgumentException) {
                 error(Response.Status.BAD_REQUEST, e.message ?: "Invalid artwork.")
             } catch (_: IOException) {
@@ -328,7 +334,8 @@ internal fun DashboardEditor(
                             normalizeCardTransfer(requireNotNull(body))
                         }
                         "/api/settings/options" -> {
-                            val saved = currentExport()
+                            val images = withContext(Dispatchers.IO) { LocalArtwork(context).manifest() }
+                            val saved = currentExport().copy(uploadedArtwork = images)
                             withContext(editorWorker) { JSONObject().put("choices", settingsChoices(saved)) }
                         }
                         "/api/catalog" -> {
@@ -353,7 +360,8 @@ internal fun DashboardEditor(
                             if (body == null || body.optString("revision") != revision) null else {
                                 when (path) {
                                     "/api/settings/export" -> {
-                                        val saved = currentExport()
+                                        val images = withContext(Dispatchers.IO) { LocalArtwork(context).manifest() }
+                                        val saved = currentExport().copy(uploadedArtwork = images)
                                         withContext(editorWorker) { JSONObject().put("settings", selectedSettings(saved, body.getJSONArray("keys")).toJson()) }
                                     }
                                     "/api/settings/preview" -> {
@@ -367,8 +375,14 @@ internal fun DashboardEditor(
                                             val file = settingsFromJson(body.getJSONObject("settings")) ?: throw IllegalArgumentException("Invalid settings file")
                                             selectedSettings(file, body.getJSONArray("keys"))
                                         }
+                                        selected.uploadedArtwork?.let { images ->
+                                            val imported = body.getJSONArray("uploadedArtworkIds")
+                                            val ids = List(imported.length()) { imported.getString(it) }
+                                            val saved = withContext(Dispatchers.IO) { LocalArtwork(context).slides().toSet() }
+                                            require(ids.size == images.size && ids.distinct().size == ids.size && ids.all { it in saved }) { "Upload the selected archive images before importing settings." }
+                                        }
                                         check(revision == expected && !serverClosed()) { "Settings changed while validating. Reload before importing." }
-                                        currentImport(selected)
+                                        currentImport(selected.copy(launcherConsent = body.optBoolean("launcherConsent")))
                                         if (selected.login != null && selected.login != currentHaServer) loading = true
                                         revision = UUID.randomUUID().toString()
                                         JSONObject().put("revision", revision).put("imported", true)

@@ -4,7 +4,7 @@
   const panel = el("video-library"), fields = el("video-fields"), status = el("video-status");
   const numeric = [["video-switch", "switchSeconds"], ["dashboard-dim", "dashboardDim"], ["screensaver-dim", "screensaverDim"]];
   const openVideos = new Set(), openPlaylists = new Set();
-  let draft = null, dirty = false, busy = false;
+  let draft = null, dirty = false, busy = false, generation = 0;
   const say = text => { status.textContent = text; };
   const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, "0")).join("");
   const validUrl = text => {
@@ -120,10 +120,11 @@
     renderPlaylists();
   }
   async function load() {
+    const expected = ++generation;
     busy = true; controls(); say("Loading background settings…");
-    try { draft = validate(await request()); dirty = false; render(); say(`${draft.videos.length} of 50 videos. Settings are saved per TV.`); }
-    catch (error) { say(error.message); }
-    finally { busy = false; controls(); }
+    try { const saved = await request(); if (expected !== generation) return; draft = validate(saved); dirty = false; render(); say(`${draft.videos.length} of 50 videos. Settings are saved per TV.`); }
+    catch (error) { if (expected === generation) say(error.message); }
+    finally { if (expected === generation) { busy = false; controls(); } }
   }
   panel.addEventListener("toggle", () => { if (panel.open && !draft && !busy) load(); });
   el("video-shuffle").onchange = () => { draft.shuffle = el("video-shuffle").checked; changed(); };
@@ -149,11 +150,14 @@
     if (invalid) { openVideos.add(invalid.id); render(); return say("Every video needs a name and a valid direct HTTP(S) URL without a username or password."); }
     if (draft.playlists.some(p => !p.title.trim())) return say("Every playlist needs a name.");
     busy = true; controls(); say("Saving background settings…");
+    const expected = generation;
     try {
       const result = await request(draft);
+      if (expected !== generation) return;
       if (result.saved !== true || result.settings?.revision !== draft.revision + 1) throw new Error("HAL did not confirm the video update. Your draft is kept; reload to check saved settings.");
       draft = validate(result.settings); dirty = false; render(); say("Video settings saved to the TV.");
-    } catch (error) { say(error.message); }
-    finally { busy = false; controls(); }
+    } catch (error) { if (expected === generation) say(error.message); }
+    finally { if (expected === generation) { busy = false; controls(); } }
   };
+  document.addEventListener("hal-settings-imported", () => { draft = null; dirty = false; openVideos.clear(); openPlaylists.clear(); load(); });
 })();

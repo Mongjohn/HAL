@@ -41,7 +41,7 @@
       ["minimizeStreams", "Minimize simultaneous video streams", "checkbox", "Release other camera streams while a full-screen stream or clip plays."],
       ["showProgress", "Show camera screensaver connection progress", "checkbox", "Off only shows connection problems."]]
   };
-  let state = null;
+  let state = null, loadGeneration = 0;
   const forms = new Map();
   const clone = value => JSON.parse(JSON.stringify(value));
   function node(tag, text, className) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (className) n.className = className; return n; }
@@ -331,11 +331,13 @@
     if (["ha-login", "ha-logout"].includes(event.detail)) setTimeout(() => { const refresh = [...(forms.get("homeassistant")?.querySelectorAll("button") || [])].find(b => b.textContent === "Reload entity choices"); refresh?.click(); }, 500);
   });
   async function load() {
-    try { state = await request(); if (!state.sections || !state.revision) throw new Error("Update HAL and reload this page to use web settings."); for (const key of Object.keys(labels)) render(key);
+    const expected = ++loadGeneration;
+    try { const saved = await request(); if (expected !== loadGeneration) return; state = saved; if (!state.sections || !state.revision) throw new Error("Update HAL and reload this page to use web settings."); for (const key of Object.keys(labels)) render(key);
       const androidStatus = state.status.screensaver;
       if (androidStatus) activation.append(node("p", androidStatus.readable ? "Android screensaver: " + (androidStatus.component || "system default") + (androidStatus.enabled === false ? " (disabled)" : "") : "Android does not expose screensaver selection on this TV.", "hint"));
       for (const name of state.choices.services) if (!searchEntries.some(e => e.title === name)) searchEntries.push({key:"artwork",title:name,text:name+" subscription streaming artwork"}); }
-    catch (e) { for (const container of document.querySelectorAll("[data-config]")) { container.replaceChildren(node("p", e.message, "config-status"), button("Retry loading settings", load)); } }
+    catch (e) { if (expected === loadGeneration) for (const container of document.querySelectorAll("[data-config]")) { container.replaceChildren(node("p", e.message, "config-status"), button("Retry loading settings", load)); } }
   }
+  document.addEventListener("hal-settings-imported", () => { for (const container of document.querySelectorAll("[data-config]")) container.replaceChildren(node("p", "Reloading imported settings…", "config-status")); forms.clear(); state = null; load(); });
   load();
 })();

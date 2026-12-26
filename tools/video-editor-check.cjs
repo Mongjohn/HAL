@@ -302,6 +302,59 @@ async function roomsChecks() {
   return 'passed';
 }
 
+async function settingsTransferChecks() {
+  const el=id=>document.getElementById(id),expect=(value,message)=>{if(!value)throw new Error(message);};
+  const wait=async read=>{for(let i=0;i<200;i++){if(await read())return;await new Promise(r=>setTimeout(r,25));}throw new Error('Settings transfer timeout: '+el('settings-result').textContent);};
+  const downloads=[],urls=new Map(),oldURL=URL.createObjectURL,oldClick=HTMLAnchorElement.prototype.click;
+  URL.createObjectURL=blob=>{const url=oldURL.call(URL,blob);urls.set(url,blob);return url;};
+  HTMLAnchorElement.prototype.click=function(){if(this.download.startsWith('hal-settings'))downloads.push({name:this.download,blob:urls.get(this.href)});else oldClick.call(this);};
+  const checked=key=>[...el('settings-choices').querySelectorAll('input')].find(input=>input.value===key);
+  const choose=keys=>{for(const input of el('settings-choices').querySelectorAll('input')){input.checked=keys.includes(input.value);input.dispatchEvent(new Event('change'));}};
+  const openFile=async file=>{const transfer=new DataTransfer();transfer.items.add(file);el('settings-file').files=transfer.files;el('settings-file').dispatchEvent(new Event('change'));await wait(()=>!el('settings-selection').hidden);};
+  try{
+    el('tab-settings').click();el('settings-transfer').open=true;
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=1;canvas.getContext('2d').fillRect(0,0,1,1);
+    const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    await fetch('/api/artwork/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Artwork-Name':'test.png'},body:png});
+    el('settings-export-options').click();await wait(()=>!!checked('backgroundVideos'));
+    expect(!checked('backgroundVideos').checked && !checked('uploadedArtwork').checked,'private links/optional files default checked');
+    expect(checked('appearance').checked && checked('weather').checked,'non-sensitive settings not available');
+    choose(['backgroundVideos','uploadedArtwork']);el('settings-confirm').click();await wait(()=>downloads.length===1);
+    expect(downloads[0].name==='hal-settings.zip','files did not produce archive');
+    const archive=await HalSettingsArchive.read(downloads[0].blob),images=await archive.images();
+    expect(images.length===1 && images[0].blob.size===png.size,'archive lost image bytes');
+    expect(archive.settings.backgroundVideos && !archive.settings.appearance,'export included unselected section');
+    el('settings-export-options').click();await wait(()=>!!checked('appearance'));choose(['appearance']);el('settings-confirm').click();await wait(()=>downloads.length===2);
+    expect(downloads[1].name==='hal-settings.json' && !JSON.parse(await downloads[1].blob.text()).uploadedArtwork,'settings-only export not JSON');
+    const videoBefore=JSON.stringify(await(await fetch('/api/videos')).json());
+    const configBefore=(await(await fetch('/api/config')).json()).sections;
+    await openFile(new File([JSON.stringify({format:'hal-settings',version:1,appearance:{theme:'GlassDark'}})],'partial.json',{type:'application/json'}));
+    expect(!checked('backgroundVideos') && !checked('weather'),'missing sections offered for import');
+    el('settings-confirm').click();await wait(()=>el('settings-result').textContent.includes('editor now shows'));
+    await wait(()=>document.querySelector('form[data-section="appearance"] select[name="theme"]')?.value==='GlassDark');
+    const after=(await(await fetch('/api/config')).json()).sections;
+    expect(after.weather.card===configBefore.weather.card && JSON.stringify(after.cameras)===JSON.stringify(configBefore.cameras),'missing configuration changed');
+    expect(JSON.stringify(await(await fetch('/api/videos')).json())===videoBefore,'appearance-only import overwrote video library');
+    expect((await(await fetch('/api/artwork')).json()).files.length===1,'missing uploads section changed images');
+    await fetch('/__settings-clear-images');
+    const importedFile=new File([downloads[0].blob],'hal-settings.zip',{type:'application/zip'});
+    await openFile(importedFile);choose(['uploadedArtwork']);el('settings-confirm').click();await wait(()=>el('settings-result').textContent.includes('editor now shows'));
+    expect((await(await fetch('/api/artwork')).json()).files.length===1,'archive image import missing');
+    expect(JSON.stringify(await(await fetch('/api/videos')).json())===videoBefore,'unselected video section changed');
+    const first=(await(await fetch('/api/artwork')).json()).files[0].id;
+    await openFile(importedFile);choose(['uploadedArtwork']);el('settings-confirm').click();await wait(()=>el('settings-result').textContent.includes('editor now shows'));
+    const repeated=(await(await fetch('/api/artwork')).json()).files;
+    expect(repeated.length===1 && repeated[0].id===first,'reimport duplicated or replaced image');
+    await openFile(new File([JSON.stringify({format:'hal-settings',version:1,weather:{card:'both'}})],'weather.json',{type:'application/json'}));
+    await fetch('/__settings-unconfirmed');el('settings-confirm').click();await wait(()=>el('settings-result').textContent.includes('Could not confirm import'));
+    expect(!el('settings-selection').hidden && checked('weather').checked,'unconfirmed import discarded selection');
+    el('settings-cancel').click();el('settings-export-options').click();await wait(()=>!!checked('backgroundVideos'));
+    el('settings-selection').scrollIntoView({block:'center'});
+    expect(document.documentElement.scrollWidth<=innerWidth+1,'settings transfer choices overflow horizontally');
+    return 'passed';
+  }finally{URL.createObjectURL=oldURL;HTMLAnchorElement.prototype.click=oldClick;}
+}
+
 async function main() {
   let configuration = { revision: 'config-0', sections: {
     appearance: {theme:'Glass',baseOpacity:null,focusedOpacity:null,unfocusedOpacity:null,popupOpacity:null,popupColumns:1,collapse:'Off',cycleColors:false},
@@ -312,19 +365,50 @@ async function main() {
     frigate:{url:'https://frigate.local:8971',username:'viewer',passwordSaved:true,certificateSaved:true}
   }, choices:{services:['Netflix','Disney+'],cameraSeconds:[5,10,15,30,60],maxActions:5}, status:{version:'1.2.0',buildCode:17,builtAt:0,decoders:'H.264: 2',logBytes:1024,helperEnabled:false,helperRunning:false,homeAutoOff:false,watchNextAllowed:false,screensaver:{readable:true,enabled:true,component:'com.evofactory.hal/.ArtworkScreensaver'}} };
   let configSerial = 0, configUnconfirmed = false, configDelay = false, configFail = false, configReadDelay = false;
+  const uploadedImages=new Map();let imageSerial=0,settingsUnconfirmed=false;
+  const imageId=()=>`12345678-1234-1234-1234-${String(++imageSerial).padStart(12,'0')}_test.png`;
+  const imageListing=()=>({limit:20,files:[...uploadedImages].map(([id])=>({id,name:id.slice(id.indexOf('_')+1)}))});
+  const settingsSnapshot=()=>({format:'hal-settings',version:1,backgroundVideos:{videos:saved.videos,playlists:saved.playlists,shuffle:saved.shuffle,switchSeconds:saved.switchSeconds,dashboardDim:saved.dashboardDim,screensaverDim:saved.screensaverDim},appearance:configuration.sections.appearance,weather:configuration.sections.weather,uploadedArtwork:imageListing().files});
+  const transferChoices=file=>[{title:'HAL settings',items:['backgroundVideos','appearance','weather','uploadedArtwork','launcher'].filter(key=>Object.hasOwn(file,key)).map(key=>({key,title:key,sensitive:key==='backgroundVideos',optional:key==='uploadedArtwork'}))}];
   let saved, unconfirmed = false, loadFail = false, cardFail = false, cardDelay = false;
   const reset = () => { saved = { schema: 4, revision: 0, shuffle: false, switchSeconds: 0, dashboardDim: 66, screensaverDim: 72, playlists: [], dashboardForecast: "off", screensaverForecast: "off", focusedCardOpacity: null, unfocusedCardOpacity: null, videos: [] }; unconfirmed = false; loadFail = false; };
   reset();
   const server = createServer(async (request, response) => {
     const url = request.url.split('?')[0];
     response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'");
     if (url === '/') { response.setHeader('Content-Type', 'text/html; charset=utf-8'); return response.end(await fs.readFile(path.join(assets, 'index.html'))); }
-    if (['/editor.js', '/editor.css', '/videos.js', '/config.js'].includes(url)) {
+    if (['/editor.js', '/editor.css', '/videos.js', '/config.js', '/settings-archive.js'].includes(url)) {
       response.setHeader('Content-Type', url.endsWith('.css') ? 'text/css' : 'application/javascript; charset=utf-8');
       return response.end(await fs.readFile(path.join(assets, url.slice(1))));
     }
     response.setHeader('Content-Type', 'application/json');
     if (url === '/__reset') { reset(); return response.end('{}'); }
+    if(url==='/__settings-clear-images'){uploadedImages.clear();return response.end('{}');}
+    if(url==='/__settings-unconfirmed'){settingsUnconfirmed=true;return response.end('{}');}
+    if(url==='/api/artwork')return response.end(JSON.stringify(imageListing()));
+    if(url==='/api/artwork/file'){
+      const id=new URL(request.url,'http://localhost').searchParams.get('id');const bytes=uploadedImages.get(id);
+      if(!bytes){response.statusCode=404;return response.end('{}');}response.setHeader('Content-Type','application/octet-stream');return response.end(bytes);
+    }
+    if(url==='/api/artwork/upload'||url==='/api/artwork/delete'){
+      const chunks=[];for await(const chunk of request)chunks.push(chunk);const bytes=Buffer.concat(chunks);
+      if(url.endsWith('/delete')){uploadedImages.delete(bytes.toString());return response.end(JSON.stringify(imageListing()));}
+      const id=request.headers['x-artwork-id']||imageId(),created=!uploadedImages.has(id);uploadedImages.set(id,bytes);
+      return response.end(JSON.stringify({...imageListing(),uploadedId:id,created}));
+    }
+    if(url==='/api/settings/options')return response.end(JSON.stringify({choices:transferChoices(settingsSnapshot())}));
+    if(['/api/settings/export','/api/settings/preview','/api/settings/import'].includes(url)){
+      let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw);
+      if(url.endsWith('/preview'))return response.end(JSON.stringify({choices:transferChoices(body.settings)}));
+      if(url.endsWith('/export')){const all=settingsSnapshot();const file={format:'hal-settings',version:1};for(const key of body.keys)file[key]=all[key];return response.end(JSON.stringify({settings:file}));}
+      if(settingsUnconfirmed){settingsUnconfirmed=false;return response.end('{}');}
+      for(const key of body.keys){if(!Object.hasOwn(body.settings,key))continue;const section=body.settings[key];
+        if(key==='backgroundVideos')saved={...saved,...section,revision:saved.revision+1};
+        else if(configuration.sections[key])configuration.sections[key]={...configuration.sections[key],...section};
+      }
+      configuration.revision='config-'+ ++configSerial;return response.end(JSON.stringify({imported:true,revision:'dashboard'}));
+    }
     if (url === '/__card-fail') {cardFail=true;return response.end('{}');}
     if (url === '/__card-delay') {cardDelay=true;return response.end('{}');}
     if (url === '/api/card/preview') {
@@ -505,6 +589,11 @@ async function main() {
       const roomsPng=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
       await fs.writeFile(path.resolve(`build/rooms-editor-${width}.png`),Buffer.from(roomsPng.data,'base64'));
       console.log(`Rooms card checks passed at ${width}px`);
+      const transfer=await call('Runtime.evaluate',{expression:'('+settingsTransferChecks+')()',awaitPromise:true,returnByValue:true});
+      assert.equal(transfer.result.value,'passed',transfer.exceptionDetails?.exception?.description);
+      console.log(`Settings and optional archive transfer checks passed at ${width}px`);
+      const settingsTransferPng=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      await fs.writeFile(path.resolve(`build/settings-transfer-editor-${width}.png`),Buffer.from(settingsTransferPng.data,'base64'));
     }
     await call('Browser.close', {});
   } finally { socket?.close(); browser.kill(); await new Promise(resolve => server.close(resolve)); }

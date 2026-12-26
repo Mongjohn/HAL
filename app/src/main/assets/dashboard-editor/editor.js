@@ -1386,12 +1386,14 @@ start();
 
 let settingsMode = null;
 let settingsFile = null;
+let settingsArchive = null;
 const settingsResult = message => { $("settings-result").textContent = message; };
 const settingsKeys = () => [...$("settings-choices").querySelectorAll("input:checked")].map(input => input.value);
 
 function closeSettingsSelection() {
   settingsMode = null;
   settingsFile = null;
+  settingsArchive = null;
   $("settings-file").value = "";
   $("settings-selection").hidden = true;
   $("settings-choices").replaceChildren();
@@ -1408,9 +1410,9 @@ function showSettingsChoices(mode, choices) {
       const input = node("input");
       input.type = "checkbox";
       input.value = item.key;
-      input.checked = !item.sensitive;
+      input.checked = !item.sensitive && !item.optional;
       input.onchange = () => { $("settings-confirm").disabled = settingsKeys().length === 0; };
-      label.append(input, document.createTextNode(item.title + (item.sensitive ? " (includes credentials)" : "")));
+      label.append(input, document.createTextNode(item.title + (item.note ? " (" + item.note + ")" : item.sensitive ? " (includes credentials)" : "")));
       container.append(label);
     }
   }
@@ -1439,12 +1441,18 @@ $("settings-file").onchange = async () => {
   busy = true;
   render();
   try {
-    if (file.size > settingsRequestLimit) throw new Error("The settings file exceeds 4 MiB.");
-    const parsed = JSON.parse(await file.text());
+    let archive = null, parsed;
+    if (/\.zip$/i.test(file.name) || file.type === "application/zip") {
+      archive = await HalSettingsArchive.read(file); parsed = archive.settings;
+    } else {
+      if (file.size > settingsRequestLimit) throw new Error("The settings file exceeds 4 MiB.");
+      parsed = JSON.parse(await file.text());
+    }
     if (parsed?.format !== "hal-settings" || parsed.version !== 1) throw new Error("Choose a HAL settings file (version 1).");
     const data = await request("settings/preview", { revision, settings: parsed });
     settingsFile = parsed;
-    showSettingsChoices("import", data.choices);
+    settingsArchive = archive;
+    showSettingsChoices("import", data.choices.map(group => ({ ...group, items: group.items.filter(item => archive || item.key !== "uploadedArtwork") })).filter(group => group.items.length));
   } catch (error) { settingsResult(`Could not read settings. ${error.message}`); }
   finally { busy = false; render(); }
 };
@@ -1452,14 +1460,36 @@ $("settings-confirm").onclick = async () => {
   const keys = settingsKeys();
   if (!keys.length || !settingsMode) return;
   const importing = settingsMode === "import";
-  if (importing && !confirm("Import the selected settings to the TV? Imported dashboards replace their saved surfaces. Camera and entity selections are merged, and selected logins are replaced. Open browser drafts will be reloaded.")) return;
+  if (importing && !confirm("Import the selected settings to the TV? Only sections present in the file and selected here will change. Imported dashboards replace Home; cameras and entity selections merge. Selected video libraries/playlists and other included settings replace their matching saved values. Open browser drafts will be reloaded." +
+    (keys.includes("uploadedArtwork") ? " Uploaded images merge with existing files within the 20-image limit." : "") +
+    (keys.includes("launcher") ? " Launcher settings can change Home-button behavior and affect held volume-button repeats. Android Accessibility permission remains separate. Importing these options accepts the Home helper explanation." : ""))) return;
   busy = true;
   render();
+  const uploaded = [];
+  let importSent = false;
   try {
     if (importing) {
-      const data = await request("settings/import", { revision, keys, settings: settingsFile });
+      const importedIds = [];
+      if (keys.includes("uploadedArtwork")) {
+        if (!settingsArchive) throw new Error("Choose the HAL archive containing the uploaded files.");
+        settingsResult("Validating archive images…");
+        const images = await settingsArchive.images(), listing = await artworkRequest();
+        const existing = new Set(listing.files.map(image => image.id));
+        if (listing.files.length + images.filter(image => !existing.has(image.id)).length > listing.limit) throw new Error("The merged image library would exceed 20 images. Free space or leave uploaded images unchecked.");
+        for (const [index, image] of images.entries()) {
+          if (existing.has(image.id)) { importedIds.push(image.id); continue; }
+          settingsResult(`Uploading archive image ${index + 1} of ${images.length}…`);
+          const result = await artworkRequest("upload", image.blob, image.name.replace(/[^a-zA-Z0-9_. -]/g, "_").slice(0, 120), image.id);
+          if (typeof result.uploadedId !== "string") throw new Error("HAL did not identify the uploaded image. Check the image library before retrying.");
+          if (result.created !== false) uploaded.push(result.uploadedId);
+          importedIds.push(result.uploadedId);
+        }
+      }
+      importSent = true;
+      const data = await request("settings/import", { revision, keys, settings: settingsFile, launcherConsent: keys.includes("launcher"), uploadedArtworkIds: importedIds });
       if (data.imported !== true || typeof data.revision !== "string") throw new Error("HAL did not confirm the import.");
       closeSettingsSelection();
+      document.dispatchEvent(new CustomEvent("hal-settings-imported", { detail: keys }));
       settingsResult("Settings imported. Reloading saved TV layouts…");
       try {
         await loadState();
@@ -1477,10 +1507,22 @@ $("settings-confirm").onclick = async () => {
     } else {
       const data = await request("settings/export", { revision, keys });
       if (data.settings?.format !== "hal-settings") throw new Error("HAL did not return a settings file.");
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data.settings, null, 2)], { type: "application/json;charset=utf-8" }));
+      let blob = new Blob([JSON.stringify(data.settings, null, 2)], { type: "application/json;charset=utf-8" });
+      const withFiles = keys.includes("uploadedArtwork");
+      if (withFiles) {
+        const images = new Map();
+        for (const [index, image] of (data.settings.uploadedArtwork || []).entries()) {
+          settingsResult(`Reading uploaded image ${index + 1}…`);
+          const response = await fetch("/api/artwork/file?id=" + encodeURIComponent(image.id), { signal: AbortSignal.timeout(30_000) });
+          if (!response.ok) throw new Error("The image library changed. Export again.");
+          images.set(image.id, await response.blob());
+        }
+        blob = await HalSettingsArchive.create(data.settings, images);
+      }
+      const url = URL.createObjectURL(blob);
       const link = node("a");
       link.href = url;
-      link.download = "hal-settings.json";
+      link.download = withFiles ? "hal-settings.zip" : "hal-settings.json";
       document.body.append(link);
       link.click();
       link.remove();
@@ -1488,7 +1530,13 @@ $("settings-confirm").onclick = async () => {
       closeSettingsSelection();
       settingsResult("Settings file downloaded from the saved TV configuration.");
     }
-  } catch (error) { settingsResult(`Could not confirm ${importing ? "import" : "export"}. ${error.message}`); }
+  } catch (error) {
+    let note = "";
+    if (importing && uploaded.length && !importSent) {
+      for (const id of uploaded) try { await artworkRequest("delete", id); } catch { note = " Some uploaded files may remain; check the image library."; }
+    } else if (importing && keys.includes("uploadedArtwork")) note = " Check the image library before retrying; completed uploads may remain.";
+    settingsResult(`Could not confirm ${importing ? "import" : "export"}. ${error.message}${note}`);
+  }
   finally { busy = false; render(); }
 };
 
@@ -1505,12 +1553,12 @@ function updateArtworkControls() {
   for (const button of artworkList.querySelectorAll("button")) button.disabled = artworkBusy;
 }
 
-async function artworkRequest(action, body, name) {
+async function artworkRequest(action, body, name, importedId) {
   const response = await fetch("/api/artwork" + (action ? "/" + action : ""), {
     signal: AbortSignal.timeout(30_000),
     ...(action ? {
       method: "POST",
-      headers: { "Content-Type": "application/octet-stream", ...(name ? { "X-Artwork-Name": name } : {}) },
+      headers: { "Content-Type": "application/octet-stream", ...(name ? { "X-Artwork-Name": name } : {}), ...(importedId ? { "X-Artwork-Id": importedId } : {}) },
       body,
     } : {}),
   });
@@ -1551,6 +1599,7 @@ artworkPanel.addEventListener("toggle", () => {
   if (artworkPanel.open) changeArtwork(() => artworkRequest());
 });
 artworkInput.addEventListener("change", updateArtworkControls);
+document.addEventListener("hal-settings-imported", () => { if (artworkPanel.open) changeArtwork(() => artworkRequest()); });
 artworkUpload.addEventListener("click", () => changeArtwork(async () => {
   let listing;
   let failures = [];

@@ -13,6 +13,22 @@ internal data class BackgroundVideo(
     val id: String, val title: String, val url: String,
     val background: Boolean = false, val screensaver: Boolean = false, val randomStart: Boolean = false,
 )
+
+/** A null known set validates a partial playlist patch before destination validation. */
+internal fun videoPlaylistsFromJson(source: JSONArray, known: Set<String>? = null): List<VideoPlaylist> {
+    require(source.length() <= VIDEO_PLAYLIST_LIMIT) { "Keep at most $VIDEO_PLAYLIST_LIMIT playlists." }
+    return List(source.length()) { index ->
+        val item = source.getJSONObject(index)
+        val id = item.getString("id"); val title = item.getString("title").trim()
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,64}"))) { "Invalid playlist ID." }
+        require(title.length in 1..160) { "Give each playlist a name of up to 160 characters." }
+        val members = item.getJSONArray("videoIds")
+        require(members.length() <= VIDEO_LIBRARY_LIMIT) { "Too many videos in a playlist." }
+        val ids = List(members.length()) { members.getString(it) }
+        require(ids.distinct().size == ids.size && ids.all { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) && (known == null || it in known) }) { "A playlist references an unknown or duplicate video." }
+        VideoPlaylist(id, title, ids, item.getBoolean("enabled"))
+    }.also { require(it.map { playlist -> playlist.id }.distinct().size == it.size) { "Playlist IDs must be unique." } }
+}
 internal data class VideoBackgroundSettings(
     val revision: Long = 0,
     val videos: List<BackgroundVideo> = emptyList(),
@@ -68,21 +84,7 @@ internal fun videoBackgroundSettingsFromJson(json: JSONObject): VideoBackgroundS
     val playlists = if (schema < 4) {
         if (videos.isEmpty()) emptyList() else listOf(VideoPlaylist("existing-videos", "Existing videos", videos.map { it.id }, true))
     } else {
-        val sourcePlaylists = json.getJSONArray("playlists")
-        require(sourcePlaylists.length() <= VIDEO_PLAYLIST_LIMIT) { "Keep at most $VIDEO_PLAYLIST_LIMIT playlists." }
-        val known = videos.map { it.id }.toSet()
-        (0 until sourcePlaylists.length()).map { index ->
-            val item = sourcePlaylists.getJSONObject(index)
-            val id = item.getString("id")
-            val title = item.getString("title").trim()
-            require(id.matches(Regex("[A-Za-z0-9_-]{1,64}"))) { "Invalid playlist ID." }
-            require(title.length in 1..160) { "Give each playlist a name of up to 160 characters." }
-            val members = item.getJSONArray("videoIds")
-            require(members.length() <= VIDEO_LIBRARY_LIMIT) { "Too many videos in a playlist." }
-            val ids = (0 until members.length()).map { members.getString(it) }
-            require(ids.distinct().size == ids.size && ids.all { it in known }) { "A playlist references an unknown or duplicate video." }
-            VideoPlaylist(id, title, ids, item.getBoolean("enabled"))
-        }.also { require(it.map { p -> p.id }.distinct().size == it.size) { "Playlist IDs must be unique." } }
+        videoPlaylistsFromJson(json.getJSONArray("playlists"), videos.map { it.id }.toSet())
     }
     fun integer(key: String, default: Int, range: IntRange): Int {
         if (legacy) return default

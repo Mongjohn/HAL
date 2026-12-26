@@ -722,6 +722,7 @@ class MainActivity : ComponentActivity() {
         order = haEntities, topBar = haTopBar,
         dashboards = dashboardLayouts.copy(home = home),
         frigate = frigate.takeIf { it.isSet },
+        options = settingsOptionsForExport(prefs),
     )
 
     /** Adds what's in the file. A camera whose name is already taken gets "(imported)" after its name. */
@@ -731,12 +732,17 @@ class MainActivity : ComponentActivity() {
         val sameUrls = { a: Camera, b: Camera -> a.url == b.url && a.substreamUrl == b.substreamUrl }
         val renamed = mutableMapOf<String, String>()
         val new = mutableListOf<Camera>()
+        val cameraIds = mutableMapOf<String, String>()
         file.cameras.forEach { camera ->
             val same = cameras.filter { sameUrls(it, camera) }
             val free = same.firstOrNull { it.id !in renamed }
             when {
-                free != null -> renamed[free.id] = camera.name
-                same.isEmpty() && new.none { sameUrls(it, camera) } -> new += camera
+                free != null -> { renamed[free.id] = camera.name; cameraIds[camera.id] = free.id }
+                same.isNotEmpty() -> cameraIds[camera.id] = same.first().id
+                else -> {
+                    val added = new.firstOrNull { sameUrls(it, camera) } ?: camera.copy(id = UUID.randomUUID().toString()).also { new += it }
+                    cameraIds[camera.id] = added.id
+                }
             }
         }
         val names = cameras.filter { it.id !in renamed }.map { it.name }.toMutableSet()
@@ -747,7 +753,9 @@ class MainActivity : ComponentActivity() {
             return name
         }
         val merged = cameras.map { camera -> renamed[camera.id]?.let { camera.copy(name = uniqueName(it)) } ?: camera } +
-            new.map { it.copy(id = UUID.randomUUID().toString(), name = uniqueName(it.name)) }
+            new.map { it.copy(name = uniqueName(it.name)) }
+        // All additional sections are validated against the destination before any preference write.
+        val importedOptions = settingsOptionsImportPlan(prefs, file, merged, cameraIds)
         if (merged != cameras) saveCameras(merged)
         file.login?.let { server ->
             // A replaced username-and-password login is ended in Home Assistant
@@ -757,31 +765,16 @@ class MainActivity : ComponentActivity() {
             prefs.saveHaLogin(server, file.username)
         }
         // Files from earlier versions: the sensors, then the actions, the first ones in the top bar
-        val fileActions = file.actions.map { it.id }
-        val imported = file.order ?: (file.sensors.map { it.id } + fileActions)
-        val entities = (haEntities + imported).distinct()
-        saveHaChoice(entities, (haTopBar + (file.topBar ?: fileActions.take(MAX_HA_ACTIONS))).distinct().filter(::isHaAction).take(MAX_HA_ACTIONS))
-        val incoming = file.dashboards?.let { layouts ->
-            when {
-                layouts.assistant == null -> layouts
-                layouts.home == null -> DashboardLayouts(home = layouts.assistant.copy(appsConfigured = false))
-                else -> layouts.retireAssistant(layouts.home)
-            }
-        }
-        val importedHome = incoming?.home
-        if (incoming != null || file.appTiles.isNotEmpty()) {
-            val importedApps = file.appTiles.map { it.id }.distinct()
-            val home = when {
-                importedHome != null -> importedHome
-                importedApps.isNotEmpty() -> currentHome.replaceApps(importedApps)
-                else -> dashboardLayouts.home
-            }
-            if (incoming != null) {
+        file.importedHaChoice(haEntities, haTopBar)?.let { (entities, topBar) -> saveHaChoice(entities, topBar) }
+        file.importedHomeLayout(currentHome)?.let { home ->
+            if (file.dashboards?.let { it.home != null || it.assistant != null } == true) {
                 saveDashboardLayouts(DashboardLayouts(home = home))
                 prefs.assistantDashboardRetired = true
             } else saveDashboardLayouts(dashboardLayouts.copy(home = home))
         }
         file.frigate?.let(::saveFrigate)
+        prefs.applyImportedSettings(importedOptions)
+        if ("log_hours_kept" in importedOptions) AppLog.keepHours(prefs.logHoursKept)
         Toast.makeText(this, "Settings imported", Toast.LENGTH_SHORT).show()
     }
 

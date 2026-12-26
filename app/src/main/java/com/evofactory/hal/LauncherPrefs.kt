@@ -48,6 +48,18 @@ class LauncherPrefs internal constructor(private val prefs: SharedPreferences) {
         get() = decoded.video.read(prefs.getString("video_backgrounds", null))
         set(value) = prefs.edit { putString("video_backgrounds", value.toJson().toString()) }
 
+    /** Values come only from the validated transfer plan, never arbitrary imported preference keys. */
+    internal fun applyImportedSettings(values: Map<String, Any?>) = prefs.edit {
+        values.forEach { (key, value) -> when (value) {
+            null -> remove(key)
+            is String -> putString(key, value)
+            is Boolean -> putBoolean(key, value)
+            is Number -> putInt(key, value.toInt())
+            is Set<*> -> putStringSet(key, value.map { it as String }.toSet())
+            else -> error("Unsupported imported setting")
+        } }
+    }
+
     internal var screensaverHomeView: Int
         get() = prefs.getInt("screensaver_home_view", 0).coerceAtLeast(0)
         set(value) = prefs.edit { putInt("screensaver_home_view", value.coerceAtLeast(0)) }
