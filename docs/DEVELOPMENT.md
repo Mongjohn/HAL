@@ -12,7 +12,7 @@ The handoff is the starting point for a new chat; it is not a claim that every p
 
 ## Card transfer and compact screensaver widget (2026-11-28)
 
-The Rooms card implementation builds on `60d9951`; see the Rooms source/verification and office deployment notes below. The office SHIELD has the verified Rooms release; the living-room TV retains the 2026-11-28 deployment. The audit remains closed.
+The Rooms card implementation is delivered through [PR #23](https://github.com/Mongjohn/HAL/pull/23), feature commit `8fd00c10fe82d7180b3f0826b80b789f1e380026`, building on `60d9951`. See the Rooms source/verification and office deployment notes below. Publishing and merging the already-installed source require no new APK or TV update. The office SHIELD retains the verified Rooms release; the living-room TV retains the 2026-11-28 deployment. The audit remains closed.
 
 The work from `codex/card-transfer-screensaver-widget` adds individual draft-card JSON copy/paste in the bundled editor. `CardTransfer.kt` validates a version-1 `hal-card` envelope through the existing layout codec and includes only referenced names/aliases. `DashboardEditor.kt` exposes the read-only POST preview under the existing request checks/worker bounds. Web `editor.js`/HTML/CSS owns the selectable copy/paste dialog, new IDs, collision-free placement, destination-name precedence, unique Home target and Apps-card enforcement, Undo and cancelled/stale response handling. Apply/Restore and settings-file transfer keep their existing contracts. Portable cards contain configuration, not integration logins, images or global appearance; both TVs need a build supporting this feature.
 
