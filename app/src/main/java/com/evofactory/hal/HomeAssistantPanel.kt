@@ -134,6 +134,19 @@ class HaConnection {
         }
     }
 
+    /** Rooms uses the live single-setpoint capability; never sends guessed range or stale targets. */
+    internal fun adjustRoomTemperature(id: String, direction: Int, scope: CoroutineScope, context: Context) {
+        val session = session ?: return notConnected(context)
+        val value = roomClimateTarget(entities[id], direction) ?: return
+        scope.launch {
+            try {
+                session.callService(id, "set_temperature") { put("temperature", value) }
+            } catch (e: HaException) {
+                Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     /** Runs a scene or script or presses a button, unless one is running or Home Assistant isn't connected; a failure shows as a toast */
     fun runAction(id: String, scope: CoroutineScope, context: Context) {
         val session = session ?: return notConnected(context)

@@ -121,6 +121,7 @@ internal fun CalmDashboard(
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(5.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     rooms.forEachIndexed { index, card ->
+                        val curatedRooms = options[card.key]?.rooms
                         val visible = calmVisibleEntities(card, options[card.key], entities)
                         val entity = visible.firstOrNull()
                         val cue = entity?.let { haStateCue(it.domain, it.deviceClass, it.state) }
@@ -174,13 +175,13 @@ internal fun CalmDashboard(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Box(Modifier.size(30.dp).background(cycleUiColor(Color(0x263C4C40)), RoundedCornerShape(8.dp)),
                                         contentAlignment = Alignment.Center) {
-                                        MdiIcon(if (lights.isNotEmpty()) haStateCue("light", null, lightState)!!.icon else if (entity?.domain == "weather") entity.icon else cue?.icon ?: entity?.icon ?: "view-dashboard-outline", size = 19.dp,
-                                            color = if (lights.isNotEmpty()) lightColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+                                        MdiIcon(if (curatedRooms != null) "floor-plan" else if (lights.isNotEmpty()) haStateCue("light", null, lightState)!!.icon else if (entity?.domain == "weather") entity.icon else cue?.icon ?: entity?.icon ?: "view-dashboard-outline", size = 19.dp,
+                                            color = if (curatedRooms != null) MaterialTheme.colorScheme.onSurfaceVariant else if (lights.isNotEmpty()) lightColor ?: MaterialTheme.colorScheme.onSurfaceVariant
                                                 else cycleUiColor(cue?.tone?.color(MaterialTheme.colorScheme.onSurfaceVariant) ?: MaterialTheme.colorScheme.onSurfaceVariant))
                                     }
                                     Column(Modifier.weight(1f).cycleUiColors(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(calmTitle(card, visible, names), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(calmSummary(visible), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        Text(curatedRooms?.let { "${it.size} rooms" } ?: calmSummary(visible), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
@@ -209,6 +210,7 @@ internal fun CalmDashboard(
         }
     }
     rooms.firstOrNull { it.key == openCard }?.let { card ->
+        val roomDashboard = options[card.key]?.rooms != null
         Dialog(onDismissRequest = { onOpen(null) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             BoxWithConstraints(Modifier.fillMaxSize()
                 .onPreviewKeyEvent { event ->
@@ -220,9 +222,9 @@ internal fun CalmDashboard(
                         onOpen(null)
                     }
                 }
-                .padding(40.dp), contentAlignment = Alignment.Center) {
-                val panelHeight = maxHeight * 0.85f
-                Box(Modifier.width(minOf(maxWidth, calmPopupWidth(LocalPopupCardColumns.current).dp)).heightIn(max = maxHeight)) {
+                .padding(if (roomDashboard) 24.dp else 40.dp), contentAlignment = Alignment.Center) {
+                val panelHeight = if (roomDashboard) maxHeight else maxHeight * 0.85f
+                Box(Modifier.width(if (roomDashboard) maxWidth else minOf(maxWidth, calmPopupWidth(LocalPopupCardColumns.current).dp)).heightIn(max = maxHeight)) {
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalInCardPopup provides true,
                         LocalDashboardForecast provides LocalCardForecast.current,

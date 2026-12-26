@@ -338,7 +338,10 @@ function renderGrid() {
     resize.className = "resize";
     tile.append(title);
     if (card.focusOnHome) tile.append(node("p", "Home button"));
-    if (card.apps) {
+    if (card.rooms) {
+      tile.append(node("p", "▦ " + card.rooms.length + " rooms · Horizontal strip"));
+      for (const room of card.rooms.slice(0, 4)) tile.append(node("p", room.name));
+    } else if (card.apps) {
       for (const id of card.apps.slice(0, 8)) tile.append(node("p", appName(id)));
     } else {
       const readings = node("div", null, "tile-readings");
@@ -369,7 +372,7 @@ function renderGrid() {
 const entityIdPattern = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 let pickerCount = 0;
 
-function entityPicker(value = "", update = null) {
+function entityPicker(value = "", update = null, accept = () => true) {
   const wrapper = node("div", null, "entity-picker");
   const label = node("label", "Entity");
   const input = node("input");
@@ -423,7 +426,7 @@ function entityPicker(value = "", update = null) {
   }
   function resultsForQuery() {
     const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const found = catalog.filter(entity =>
+    const found = catalog.filter(entity => accept(entity.id) &&
       (!room.value || entity.area === room.value) && (!type.value || entity.domain === type.value) &&
       words.every(word => (entity.name + " " + entity.id).toLowerCase().includes(word)));
     matches = found.slice(0, 60);
@@ -444,7 +447,7 @@ function entityPicker(value = "", update = null) {
   }
   function open() {
     for (const [select, field, all] of [[room, "area", "All rooms"], [type, "domain", "All types"]]) {
-      const values = [...new Set(catalog.map(entity => entity[field]).filter(Boolean))].sort();
+      const values = [...new Set(catalog.filter(entity => accept(entity.id)).map(entity => entity[field]).filter(Boolean))].sort();
       options(select, [["", all], ...values.map(value => [value, value])]);
     }
     popup.hidden = false;
@@ -536,6 +539,137 @@ function editContents(card, order) {
 function appName(id) {
   return installedApps.find(app => app.id === id)?.name || id;
 }
+
+const roomIcons = [["home-outline", "Home"], ["sofa-outline", "Living room"], ["bed-outline", "Bedroom"],
+  ["silverware-fork-knife", "Kitchen"], ["desk", "Office"], ["shower", "Bathroom"], ["door-open", "Entrance"],
+  ["garage", "Garage"], ["flower-outline", "Garden"]];
+const roomDomains = new Set(["light", "lock", "climate", "sensor", "binary_sensor", "scene", "script", "button", "input_button"]);
+const isRoomEntity = id => entityIdPattern.test(id) && roomDomains.has(id.split(".")[0]);
+const roomDisclosureModels = new WeakMap();
+
+// Re-index the shared row rules by entity identity whenever room membership/order changes.
+function editRooms(card, change) {
+  const visibility = new Map(card.entities.map((id, i) => [id, card.itemVisibility?.[i]]));
+  edit(() => {
+    change();
+    for (const room of card.rooms) if (room.header) room.header.entities = (room.header.entities || []).filter(id => room.entities.includes(id));
+    card.entities = [...new Set(card.rooms.flatMap(room => room.entities))];
+    card.itemVisibility = Object.fromEntries(card.entities.flatMap((id, i) => visibility.get(id) ? [[i, visibility.get(id)]] : []));
+  });
+}
+
+function renderRooms(card) {
+  const list = $("rooms-list");
+  const open = new Set([...list.querySelectorAll("details[open][data-room]")].map(el => roomDisclosureModels.get(el)));
+  const openItems = openItemVisibility(list);
+  const openHeaders = new Set([...list.querySelectorAll('details[open][data-room-header]')].map(el => roomDisclosureModels.get(el)));
+  list.replaceChildren(...card.rooms.map((room, index) => {
+    const details = node("details", null, "inspector-disclosure");
+    details.dataset.room = String(index);
+    roomDisclosureModels.set(details, room);
+    details.open = open.has(room) || card.rooms.length === 1;
+    const summary = node("summary", null, "room-summary");
+    summary.append(node("span", room.name + " · " + room.entities.length + " entities", "room-summary-name"));
+    const move = (by, event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const destination = index + by;
+      if (destination < 0 || destination >= card.rooms.length) return;
+      editRooms(card, () => { [card.rooms[index], card.rooms[destination]] = [card.rooms[destination], card.rooms[index]]; });
+      const moved = list.children[destination];
+      const control = moved.querySelector(`[data-room-move="${by}"]`);
+      (control.disabled ? moved.querySelector("summary") : control).focus();
+      say("Moved " + room.name + " to position " + (destination + 1) + ". Apply to update the TV.");
+    };
+    const up = button("↑", event => move(-1, event), "Move " + room.name + " up"); up.disabled = index === 0; up.dataset.roomMove = "-1";
+    const down = button("↓", event => move(1, event), "Move " + room.name + " down"); down.disabled = index === card.rooms.length - 1; down.dataset.roomMove = "1";
+    const order = node("span", null, "room-move-actions"); order.append(up, down);
+    summary.append(order); details.append(summary);
+    const body = node("div", null, "inspector-panel");
+    const title = node("input"); title.maxLength = 160; title.value = room.name;
+    const label = node("label", "Room name"); label.append(title);
+    title.onchange = () => {
+      if (!title.value.trim()) { title.value = room.name; return say("Enter a room name."); }
+      edit(() => { room.name = title.value.trim(); });
+    };
+    const icon = node("select"); options(icon, roomIcons, room.icon);
+    icon.onchange = () => edit(() => { room.icon = icon.value; });
+    const iconLabel = node("label", "Room graphic"); iconLabel.append(icon);
+    const actions = node("div", null, "controls");
+    const remove = button("Remove room", () => editRooms(card, () => card.rooms.splice(index, 1))); remove.dataset.roomRemove = "true";
+    actions.append(remove);
+    body.append(label, iconLabel, actions);
+    const header = room.header || { mode: "auto", entities: [], fields: ["current", "target", "state", "humidity"] };
+    const updateHeader = change => edit(() => { room.header = { ...header, entities: [...(header.entities || [])], fields: [...(header.fields || ["current", "target", "state", "humidity"])] }; change(room.header); });
+    const headerSettings = node("details", null, "inspector-disclosure"); headerSettings.dataset.roomHeader = "true";
+    roomDisclosureModels.set(headerSettings, room); headerSettings.open = openHeaders.has(room);
+    headerSettings.append(node("summary", "Header information"));
+    const mode = node("select"); options(mode, [["auto", "Automatic (climate or lights)"], ["none", "Hidden"], ["selected", "Choose room entities"], ["composite", "Composite sensor overview"]], header.mode || "auto");
+    mode.dataset.roomHeaderMode = "true"; mode.onchange = () => updateHeader(value => { value.mode = mode.value; });
+    const modeLabel = node("label", "Show in header"); modeLabel.append(mode); headerSettings.append(modeLabel);
+    if (["selected", "composite"].includes(header.mode)) {
+      headerSettings.append(node("p", header.mode === "composite" ? "Choose up to four entities to show together, such as sensors or climate. No climate device is required. Add them to this room first. Selected entities appear only in the header, freeing their tile space. For climate, choose the information below." : "Choose up to four readings. Press OK on the room header to cycle them; focusing a chosen entity shows its reading.", "hint"));
+      for (const id of room.entities.filter(id => !["scene", "script", "button", "input_button"].includes(id.split(".")[0]))) {
+        const check = node("input"); check.type = "checkbox"; check.checked = (header.entities || []).includes(id); check.dataset.roomHeaderEntity = id;
+        check.disabled = !check.checked && (header.entities || []).length >= 4;
+        check.onchange = () => updateHeader(value => { value.entities = check.checked ? [...value.entities, id] : value.entities.filter(entry => entry !== id); });
+        const choice = node("label", null, "room-header-choice"); choice.append(check, node("span", friendlyName(id)), node("code", id, "room-entity-id")); headerSettings.append(choice);
+      }
+    }
+    if (header.mode !== "none") {
+      headerSettings.append(node("p", "Climate information in header", "hint"));
+      if (header.mode === "composite") headerSettings.append(node("p", "Select a climate entity above, then choose current temperature, target, activity/mode or humidity. Clearing all climate values leaves its tile available.", "hint"));
+      for (const [field, title] of [["current", "Current temperature"], ["target", "Target temperature"], ["state", "Activity / mode"], ["humidity", "Humidity"]]) {
+        const check = node("input"); check.type = "checkbox"; check.checked = (header.fields || ["current", "target", "state", "humidity"]).includes(field); check.dataset.roomHeaderField = field;
+        check.onchange = () => updateHeader(value => { value.fields = check.checked ? [...value.fields, field] : value.fields.filter(entry => entry !== field); });
+        const choice = node("label", null, "room-header-choice"); choice.append(check, node("span", title)); headerSettings.append(choice);
+      }
+    }
+    body.append(headerSettings);
+    const entities = node("ol");
+    entities.append(...room.entities.map((id, position) => {
+      const row = node("li"); const identity = node("div", null, "item-name room-entity-identity");
+      if (friendlyName(id) !== id) identity.append(node("span", friendlyName(id)));
+      identity.append(node("code", id, "room-entity-id")); row.append(identity);
+      const moveEntity = by => editRooms(card, () => { [room.entities[position], room.entities[position + by]] = [room.entities[position + by], room.entities[position]]; });
+      const up = button("↑", () => moveEntity(-1), "Move entity up"); up.disabled = position === 0;
+      const down = button("↓", () => moveEntity(1), "Move entity down"); down.disabled = position === room.entities.length - 1;
+      const controls = node("div", null, "entity-actions");
+      controls.append(up, down, button("Remove", () => editRooms(card, () => room.entities.splice(position, 1))));
+      const settings = node("details", null, "inspector-disclosure"); settings.append(node("summary", "Friendly name"));
+      settings.append(renameEntity(id, "Friendly name", () => { renderGrid(); renderRooms(card); }));
+      row.append(controls, settings, itemVisibilityEditor(card, String(card.entities.indexOf(id)), openItems));
+      return row;
+    }));
+    const picker = entityPicker("", null, isRoomEntity);
+    const add = button("Add entity to room", () => {
+      const id = picker.input.value.trim();
+      if (!isRoomEntity(id)) return say("Choose a light, lock, sensor, climate entity, scene, script or button.");
+      if (room.entities.includes(id)) return say("That entity is already in this room.");
+      if (room.entities.length >= 12 || (!card.entities.includes(id) && card.entities.length >= 250)) return say("This room or card has reached its entity limit.");
+      editRooms(card, () => room.entities.push(id));
+    });
+    body.append(entities, picker.wrapper, add); details.append(body); return details;
+  }));
+  $("add-room").disabled = card.rooms.length >= 24;
+  $("rooms-from-areas").disabled = card.rooms.length >= 24;
+}
+
+$("add-rooms").onclick = () => addCard({ title: "Rooms", w: Math.min(2, visibleColumns(page())), h: 3,
+  entities: [], rooms: [], gauges: {}, graphs: {}, subtitles: {} });
+$("add-room").onclick = () => {
+  const card = active();
+  if (card.rooms.length < 24) editRooms(card, () => card.rooms.push({ name: "New room", icon: "home-outline", entities: [] }));
+};
+$("rooms-from-areas").onclick = () => {
+  const card = active();
+  const areas = [...new Set(catalog.filter(e => e.area && isRoomEntity(e.id)).map(e => e.area))].sort();
+  const available = areas.filter(area => !card.rooms.some(room => room.name === area)).slice(0, 24 - card.rooms.length);
+  if (!available.length) return say("No additional Home Assistant rooms are available. You can add rooms manually.");
+  // Start with empty rooms so sensor/action selection stays deliberate, without arbitrary first-N choices.
+  editRooms(card, () => card.rooms.push(...available.map(name => ({ name, icon: "home-outline", entities: [] }))));
+  say("Added room names. Choose the entities and graphic for each room, then Apply to TV.");
+};
 
 function renderApps(card) {
   $("apps-per-row").value = card.appsPerRow || 4;
@@ -712,7 +846,8 @@ function renderInspector() {
   showInspectorSection(inspectorSection);
   $("title").value = card.title;
   $("home-focus").checked = !!card.focusOnHome;
-  $("entity-settings").hidden = !!card.apps;
+  $("entity-settings").hidden = !!card.apps || !!card.rooms;
+  $("rooms-settings").hidden = !card.rooms;
   $("apps-settings").hidden = !card.apps;
   $("apps-per-row-setting").hidden = !card.apps;
   $("duplicate").hidden = !!card.apps;
@@ -723,6 +858,7 @@ function renderInspector() {
   $("h").max = Math.min(screenRows, maxRows - card.y);
   renderVisibility(card);
   if (card.apps) return renderApps(card);
+  if (card.rooms) return renderRooms(card);
   $("end-heading").value = card.subtitles?.[card.entities.length] || "";
   const openRows = new Set([...$("contents").querySelectorAll("details[open]")].map(details => details.dataset.row));
   const openItems = openItemVisibility($("contents"));
@@ -1144,6 +1280,8 @@ $("apply").onclick = async () => {
       const item = [...$("inspector-body").querySelectorAll("details[data-item-visibility]")]
         .find(details => details.dataset.itemVisibility === invalid.item);
       if (item) {
+        const room = item.closest("details[data-room]");
+        if (room) room.open = true;
         item.open = true;
         item.querySelector("summary").focus();
       }
