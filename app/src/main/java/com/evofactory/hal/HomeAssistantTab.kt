@@ -319,6 +319,7 @@ fun HaAssistantTab(
     val entities = connection.entities
     val calm = LocalLauncherTheme.current == LauncherTheme.Calm
     var calmOpen by remember(customLayout, board) { mutableStateOf<String?>(null) }
+    var roomsOpen by remember(customLayout, board) { mutableStateOf<String?>(null) }
     var entered by remember { mutableStateOf<String?>(null) }
     var viewIndex by remember(board, customLayout) { mutableIntStateOf(0) }
     val selectionAreas = if (customLayout == null && board == null) entityIds.map { entities[it]?.area } else emptyList()
@@ -339,6 +340,8 @@ fun HaAssistantTab(
             if (calm) {
                 entered = null
                 calmOpen = target.card.key.takeIf { target.apps == null && !target.card.isMediaOnly }
+            } else if (target.rooms != null && target.card.visibility.isVisible(connection.entities)) {
+                roomsOpen = target.card.key
             }
             withFrameNanos { }
             withFrameNanos { }
@@ -411,6 +414,7 @@ fun HaAssistantTab(
     LaunchedEffect(visibleKeys) {
         if (entered !in visibleKeys) entered = null
         if (calmOpen !in visibleKeys) calmOpen = null
+        if (roomsOpen !in visibleKeys) roomsOpen = null
         val lost = focusedCard?.takeUnless { it in visibleKeys } ?: return@LaunchedEffect
         focusedCard = null
         val oldItem = cardOptions[lost]
@@ -506,6 +510,17 @@ fun HaAssistantTab(
                 left: FocusRequester? = null,
                 right: FocusRequester? = null,
             ) {
+                val rooms = cardOptions[card.key]?.rooms
+                if (rooms != null) {
+                    RoomsCard(cardOptions.getValue(card.key), connection, names, targets.getValue(card.key),
+                        (if (LocalInCardPopup.current) maxHeight else minHeight) ?: 100.dp, LocalInCardPopup.current, roomsOpen == card.key,
+                        onOpen = { roomsOpen = card.key },
+                        onClose = { _ ->
+                            roomsOpen = null
+                        }, onFocused = { cardFocusChanged(card.key, it) },
+                        onPanelRemoteKey = onPanelRemoteKey, up = up, left = left, right = right)
+                    return
+                }
                 // Selection's weather cards have the weather's name as title, which its reading says already
                 val weather = card.ids.firstOrNull()?.takeIf { card.isWeather && board == null && customLayout == null }
                 val savedRows = rowsByCard.getValue(card.key)
@@ -817,7 +832,7 @@ private val CardSidePadding = 16.dp
 
 /** Never scrolls to bring something into view: for a scroll that's moved by hand */
 @OptIn(ExperimentalFoundationApi::class)
-private val NoScroll = object : BringIntoViewSpec {
+internal val NoScroll = object : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
 }
 
@@ -1300,7 +1315,7 @@ private fun SensorCard.hasControl(id: String) =
     isMediaOnly || (!isFullWidth(id) && (isHaAction(id) || isHaStatefulControl(id) || isHaSelect(id)))
 
 @Composable
-private fun StatefulControlRow(
+internal fun StatefulControlRow(
     connection: HaConnection,
     id: String,
     name: String?,
@@ -1468,7 +1483,7 @@ internal fun SwitchMark(on: Boolean, color: Color, activeColor: Color = SwitchOn
 
 /** A scene, script or button, as a button the width of its card; greyed out until connected, and while one runs */
 @Composable
-private fun ActionButton(connection: HaConnection, id: String, name: String?, raised: Boolean, modifier: Modifier) {
+internal fun ActionButton(connection: HaConnection, id: String, name: String?, raised: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme

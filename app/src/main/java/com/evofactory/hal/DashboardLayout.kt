@@ -24,6 +24,7 @@ data class DashboardCard(
     val halfWidthItems: Set<Int>? = null,
     // Entity positions for sensor cards, app IDs for the Apps card.
     val itemVisibility: Map<String, ItemVisibility> = emptyMap(),
+    val rooms: List<DashboardRoom>? = null,
 )
 
 data class DashboardPage(
@@ -62,6 +63,13 @@ data class DashboardLayout(
                     JSONObject().put("id", card.key).put("title", card.title)
                         .put("x", item.x).put("y", item.y).put("w", item.width).put("h", item.height)
                         .put("apps", item.apps?.let { JSONArray(it) }).put("appsPerRow", item.appsPerRow)
+                        .put("rooms", item.rooms?.let { rooms -> JSONArray(rooms.map { room ->
+                            JSONObject().put("name", room.name).put("icon", room.icon).put("entities", JSONArray(room.entities))
+                                .put("header", room.header.takeUnless { it == RoomHeaderSettings() }?.let { header ->
+                                    JSONObject().put("mode", header.mode.value).put("entities", JSONArray(header.entities))
+                                        .put("fields", JSONArray(header.fields.toList()))
+                                })
+                        }) })
                         .put("focusOnHome", item.focusOnHome).put("twoPerRow", item.twoPerRow).put("entities", JSONArray(card.ids))
                         .put("halfWidthItems", item.halfWidthItems?.let { JSONArray(it.toList()) })
                         .put("visibility", card.visibility?.toJson())
@@ -159,6 +167,29 @@ internal fun dashboardLayoutFromJson(json: JSONObject): DashboardLayout {
             val gauges = item.optJSONObject("gauges") ?: JSONObject()
             val graphs = item.optJSONObject("graphs") ?: JSONObject()
             val apps = item.optJSONArray("apps")?.items(250) { textId(it) }?.distinct()
+            val rooms = if (item.isNull("rooms")) null else item.getJSONArray("rooms").items(24) {
+                val room = getJSONObject(it)
+                val roomIds = room.getJSONArray("entities").items(12) { textId(it).also { id -> require(isRoomEntity(id)) } }
+                    .also { require(it.distinct().size == it.size) }
+                val header = if (room.isNull("header")) RoomHeaderSettings() else {
+                    val settings = room.getJSONObject("header")
+                    val mode = RoomHeaderMode.entries.firstOrNull { it.value == settings.optString("mode", "auto") }
+                        ?: throw IllegalArgumentException("Unknown room header mode")
+                    val selected = if (settings.isNull("entities")) emptyList() else settings.getJSONArray("entities").items(4) {
+                        textId(it).also { id -> require(id in roomIds && isRoomHeaderEntity(id)) }
+                    }.also { require(it.distinct().size == it.size) }
+                    val fields = if (settings.isNull("fields")) RoomHeaderFields else settings.getJSONArray("fields").items(4) {
+                        getString(it).also { field -> require(field in RoomHeaderFields) }
+                    }.also { require(it.distinct().size == it.size) }.toSet()
+                    RoomHeaderSettings(mode, selected, fields)
+                }
+                DashboardRoom(room.text("name").trim().also { require(it.isNotBlank()) },
+                    room.text("icon").also { require(it in RoomIcons) }, roomIds, header)
+            }
+            if (rooms != null) {
+                require(apps == null && gauges.length() == 0 && graphs.length() == 0 && subtitles.length() == 0)
+                require(ids == rooms.flatMap { it.entities }.distinct()) { "Rooms entities do not match card contents" }
+            }
             val visibility = item.optJSONObject("itemVisibility") ?: JSONObject()
             val itemKeys = apps ?: ids.indices.map(Int::toString)
             DashboardCard(
@@ -191,6 +222,7 @@ internal fun dashboardLayoutFromJson(json: JSONObject): DashboardLayout {
                     item.takeUnless { it.isNull("visibility") }?.getJSONObject("visibility")?.let { parseCardVisibility(it) },
                 ), x, y, width, height.coerceAtMost(DashboardScreenRows), item.optBoolean("twoPerRow"),
                 apps = apps,
+                rooms = rooms,
                 appsPerRow = if (item.has("appsPerRow")) item.number("appsPerRow", 1..8) else 4,
                 focusOnHome = item.optBoolean("focusOnHome"),
                 halfWidthItems = item.optJSONArray("halfWidthItems")?.items(250) {

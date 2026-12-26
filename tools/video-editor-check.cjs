@@ -244,6 +244,64 @@ async function cardTransferChecks() {
   return 'passed';
 }
 
+async function roomsChecks() {
+  const el = id => document.getElementById(id);
+  const expect = (value, message) => { if (!value) throw new Error(message); };
+  const wait = async read => { for (let i=0;i<200;i++) { if (read()) return; await new Promise(r=>setTimeout(r,25)); } throw new Error('Rooms UI timeout'); };
+  const change = (field, value) => { field.value=value;field.dispatchEvent(new Event('change',{bubbles:true})); };
+  el('add-rooms').click();
+  expect(Array.isArray(active().rooms) && !el('rooms-settings').hidden && el('entity-settings').hidden,'Rooms type/inspector');
+  el('rooms-from-areas').click();
+  expect(active().rooms.length===1 && active().rooms[0].name==='Living room','HA area room names');
+  const room = () => el('rooms-list').children[0];
+  change(room().querySelector('input'), 'Séjour æøå <img src=x>');
+  const add = id => { const r=room();r.querySelector('.entity-picker input').value=id;[...r.querySelectorAll('button')].find(b=>b.textContent==='Add entity to room').click(); };
+  for (const id of ['sensor.air','light.living','climate.living','lock.front','scene.evening']) add(id);
+  expect(active().entities.length===5 && active().rooms[0].entities[0]==='sensor.air','curation/flattened subscription IDs');
+  expect([...room().querySelectorAll('li .room-entity-id')].map(e=>e.textContent).join(',')===active().entities.join(','),'curated entity IDs missing');
+  const header = () => room().querySelector('[data-room-header]'); header().open=true;
+  change(header().querySelector('[data-room-header-mode]'),'selected');
+  header().querySelector('[data-room-header-entity="sensor.air"]').click();
+  header().querySelector('[data-room-header-entity="climate.living"]').click();
+  header().querySelector('[data-room-header-field="humidity"]').click();
+  expect(header().open && active().rooms[0].header.entities.join(',')==='sensor.air,climate.living' && !active().rooms[0].header.fields.includes('humidity'),'header choices or disclosure lost');
+  room().querySelector('li:nth-child(3) .entity-actions button:last-child').click();
+  expect(!active().rooms[0].header.entities.includes('climate.living'),'removed entity remained in header');
+  el('undo').click();
+  expect(active().rooms[0].header.entities.includes('climate.living'),'header removal undo');
+  change(header().querySelector('[data-room-header-mode]'),'none');
+  expect(!header().querySelector('[data-room-header-field]'),'hidden header controls');
+  change(header().querySelector('[data-room-header-mode]'),'selected');
+  add('camera.not_supported');expect(active().entities.length===5,'unsupported entity accepted');
+  change(header().querySelector('[data-room-header-mode]'),'composite');
+  expect(active().rooms[0].header.entities.join(',')==='sensor.air,climate.living' && header().textContent.includes('show together'),'composite selection or hint missing');
+  expect(header().textContent.includes('only in the header') && header().textContent.includes('Climate information in header'),'composite header-only/climate guidance missing');
+  expect(header().querySelector('[data-room-header-entity="climate.living"]').checked && header().querySelector('[data-room-header-field="target"]').checked,'composite climate source/field selection missing');
+  add('sensor.air');expect(active().entities.length===5,'duplicate entity accepted');
+  expect(el('rooms-list').querySelectorAll('img').length===0,'unsafe room name');
+  active().itemVisibility={0:{rule:{condition:'state',entity:'binary_sensor.home',state:['on']},keepSpace:true}};
+  renderRooms(active());
+  room().querySelector('li:nth-child(2) [aria-label="Move entity up"]').click();
+  expect(active().entities[1]==='sensor.air' && active().itemVisibility[1].keepSpace,'room entity reorder lost rules');
+  el('add-room').click();
+  const second=el('rooms-list').children[1];second.open=true;
+  change(second.querySelector('input'),'Entry');
+  el('rooms-list').children[1].querySelector('[data-room-move="-1"]').click();
+  expect(active().rooms[1].name.startsWith('Séjour') && active().itemVisibility[1].keepSpace,'room reorder lost rules');
+  const before=JSON.stringify(active());
+  el('rooms-list').children[0].querySelector('[data-room-remove]').click();
+  expect(active().rooms.length===1,'remove room');el('undo').click();
+  expect(JSON.stringify(active())===before,'room removal undo');
+  el('copy-card').click();await wait(()=>!el('card-transfer-copy').disabled);
+  const envelope=JSON.parse(el('card-transfer-text').value);
+  expect(envelope.card.rooms.length===2 && envelope.card.rooms[1].entities.includes('climate.living'),'room card transfer');
+  expect(envelope.card.rooms[1].header.entities.includes('sensor.air') && !envelope.card.rooms[1].header.fields.includes('humidity'),'header settings transfer');
+  expect(envelope.card.rooms[1].header.mode==='composite','composite mode transfer');
+  el('card-transfer-close').click();
+  expect(el('rooms-settings').scrollWidth<=el('rooms-settings').clientWidth,'room inspector overflow');
+  return 'passed';
+}
+
 async function main() {
   let configuration = { revision: 'config-0', sections: {
     appearance: {theme:'Glass',baseOpacity:null,focusedOpacity:null,unfocusedOpacity:null,popupOpacity:null,popupColumns:1,collapse:'Off',cycleColors:false},
@@ -303,7 +361,7 @@ async function main() {
     }
     if (url === '/api/state') return response.end(JSON.stringify({ revision: 'dashboard', canRestore: { home: false, assistant: false },
       home: { pages: [{ title: 'Home', columns: 1, cards: [] }] }, assistant: { pages: [] }, apps: [] }));
-    if (url === '/api/catalog') return response.end(JSON.stringify({entities:[{id:'scene.evening',name:'Evening scene',domain:'scene'},{id:'script.wake',name:'Morgen æøå',domain:'script'}],templates:[]}));
+    if (url === '/api/catalog') return response.end(JSON.stringify({entities:[{id:'scene.evening',name:'Evening scene',domain:'scene',area:'Living room'},{id:'script.wake',name:'Morgen æøå',domain:'script'}],templates:[]}));
     if (url === '/api/videos') {
       if (request.method === 'GET') {
         if (loadFail) { loadFail = false; response.statusCode = 503; return response.end('{"error":"Video library load failed."}'); }
@@ -411,6 +469,42 @@ async function main() {
       await fs.writeFile(path.resolve(`build/card-transfer-${width}.png`),Buffer.from(transferPng.data,'base64'));
       await evaluate('document.getElementById("card-transfer-close").click()');
       console.log(`Card transfer checks passed at ${width}px`);
+      const rooms=await call('Runtime.evaluate',{expression:'('+roomsChecks+')()',awaitPromise:true,returnByValue:true});
+      assert.equal(rooms.result.value,'passed',rooms.exceptionDetails?.exception?.description);
+      await evaluate('(() => {const room=document.querySelectorAll("#rooms-list > details")[1];room.open=true;const header=room.querySelector("[data-room-header]");header.open=true;header.scrollIntoView({block:"center"});})()');
+      const headerPng=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      await fs.writeFile(path.resolve(`build/rooms-header-editor-${width}.png`),Buffer.from(headerPng.data,'base64'));
+      const collapsedOrder = await evaluate('JSON.stringify(active().rooms.map(r=>r.name))');
+      await evaluate('document.querySelectorAll("#rooms-list > details").forEach(d=>d.open=false)');
+      const roomMoveSelector = '#rooms-list > details:first-child > summary [data-room-move="1"]';
+      async function reorderCollapsedRoom(touch) {
+        if(touch) { await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1}); await sleep(40); }
+        await evaluate('document.querySelector('+JSON.stringify(roomMoveSelector)+').scrollIntoView({block:"center"})');
+        const point = await evaluate('(() => {const r=document.querySelector('+JSON.stringify(roomMoveSelector)+').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()');
+        if(touch) {
+          await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+          await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+          await sleep(60);
+        } else {
+          await pointer('mousePressed',point.x,point.y,1); await pointer('mouseReleased',point.x,point.y,0);
+        }
+        assert.equal(await evaluate('document.querySelectorAll("#rooms-list > details[open]").length'),0,'room reorder expanded contents');
+        assert.equal(await evaluate('active().entities[1] === "sensor.air" && active().itemVisibility[1].keepSpace'),true,'collapsed reorder lost rules');
+        if(touch) await call('Emulation.setTouchEmulationEnabled',{enabled:false});
+      }
+      await reorderCollapsedRoom(false);
+      assert.notEqual(await evaluate('JSON.stringify(active().rooms.map(r=>r.name))'),collapsedOrder,'collapsed mouse reorder did not move room');
+      await reorderCollapsedRoom(true);
+      assert.equal(await evaluate('JSON.stringify(active().rooms.map(r=>r.name))'),collapsedOrder,'collapsed touch reorder did not restore order');
+      await evaluate('document.querySelector('+JSON.stringify(roomMoveSelector)+').focus()');
+      await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',unmodifiedText:'\r',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13});
+      await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+      assert.equal(await evaluate('document.querySelectorAll("#rooms-list > details[open]").length'),0,'keyboard reorder expanded room');
+      assert.notEqual(await evaluate('JSON.stringify(active().rooms.map(r=>r.name))'),collapsedOrder,'keyboard reorder did not move room');
+      await evaluate('document.getElementById("rooms-settings").scrollIntoView({block:"start"})');
+      const roomsPng=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      await fs.writeFile(path.resolve(`build/rooms-editor-${width}.png`),Buffer.from(roomsPng.data,'base64'));
+      console.log(`Rooms card checks passed at ${width}px`);
     }
     await call('Browser.close', {});
   } finally { socket?.close(); browser.kill(); await new Promise(resolve => server.close(resolve)); }

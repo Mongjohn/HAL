@@ -126,6 +126,7 @@
         <button id="add-page">Add view</button>
         <button id="remove-page">Remove view</button>
         <button id="add-card">Add card</button>
+        <button id="add-rooms">Add Rooms card</button>
         <button id="paste-card">Paste card</button>
         <button id="add-apps" hidden>Add Apps card</button>
       </div>
@@ -161,6 +162,11 @@
         </nav>
         <section id="card-content" class="inspector-panel" aria-label="Contents">
           <label>Card heading <input id="title" maxlength="160" placeholder="Optional"></label>
+          <section id="rooms-settings" class="inspector-panel" hidden aria-label="Rooms">
+            <p class="hint">Rooms appear in one horizontal strip. Each square has a climate overview and four dashboard tiles per page, with page buttons for more items. Choose lights, locks, climate, sensors and actions. Up to 24 rooms, 12 entities per room and 250 distinct entities per card.</p>
+            <div class="controls"><button id="add-room">Add room</button><button id="rooms-from-areas">Add Home Assistant rooms</button></div>
+            <div id="rooms-list"></div>
+          </section>
           <section id="apps-settings" class="inspector-panel" hidden aria-label="Apps">
             <ol id="selected-apps"></ol>
             <div class="controls">
