@@ -15,9 +15,11 @@ import java.util.UUID
 internal const val MAX_LOCAL_ARTWORK_BYTES = 8 * 1024 * 1024
 private const val LOCAL_ARTWORK_DIRECTORY = "slideshow-artwork"
 private val artworkFileName = Regex("[0-9a-f-]{36}_[a-zA-Z0-9_-]{1,80}[.](jpg|png|webp)")
+internal fun validUploadedArtworkId(id: String) = artworkFileName.matches(id)
 private val artworkLock = Any()
 private val localChanges = MutableStateFlow(0L)
 internal val localArtworkChanges = localChanges.asStateFlow()
+internal data class ArtworkUploadResult(val id: String, val created: Boolean)
 
 internal class LocalArtwork(context: Context) {
     private val directory = File(context.filesDir, LOCAL_ARTWORK_DIRECTORY)
@@ -31,6 +33,7 @@ internal class LocalArtwork(context: Context) {
     }
 
     fun slides(): List<String> = synchronized(artworkLock) { files().map { it.name } }
+    fun manifest(): List<UploadedArtworkFile> = synchronized(artworkLock) { files().map { UploadedArtworkFile(it.name, it.name.substringAfter('_')) } }
 
     fun listing(): JSONObject = synchronized(artworkLock) {
         JSONObject().put("limit", ARTWORK_LIMIT).put("files", JSONArray(files().map {
@@ -38,7 +41,7 @@ internal class LocalArtwork(context: Context) {
         }))
     }
 
-    fun upload(bytes: ByteArray, originalName: String) {
+    fun upload(bytes: ByteArray, originalName: String, importedId: String? = null): ArtworkUploadResult {
         require(bytes.size in 1..MAX_LOCAL_ARTWORK_BYTES) { "Choose an image up to 8 MB." }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -57,10 +60,15 @@ internal class LocalArtwork(context: Context) {
         decoded.recycle()
         val label = originalName.substringBeforeLast('.').take(80)
             .replace(Regex("[^a-zA-Z0-9_-]"), "_").trim('_').ifEmpty { "image" }
-        synchronized(artworkLock) {
+        return synchronized(artworkLock) {
+            val id = importedId?.also { require(validUploadedArtworkId(it) && it.endsWith(".$extension")) { "Invalid archive image ID." } }
+                ?: "${UUID.randomUUID()}_$label.$extension"
+            if (files().any { it.name == id }) {
+                require(read(id)?.contentEquals(bytes) == true) { "A different uploaded image already uses this archive ID." }
+                return@synchronized ArtworkUploadResult(id, false)
+            }
             require(files().size < ARTWORK_LIMIT) { "The slideshow already has $ARTWORK_LIMIT images." }
             if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) Files.createDirectory(directory.toPath())
-            val id = "${UUID.randomUUID()}_$label.$extension"
             val temporary = File.createTempFile(".upload-", ".tmp", directory)
             try {
                 temporary.writeBytes(bytes)
@@ -69,6 +77,7 @@ internal class LocalArtwork(context: Context) {
                 temporary.delete()
             }
             localChanges.value++
+            ArtworkUploadResult(id, true)
         }
     }
 

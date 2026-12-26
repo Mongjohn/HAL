@@ -49,7 +49,7 @@ The gear menu has only **Android TV** and **Enable Web Editor**. Enable the edit
 | Frigate | Address, username/password, connection verification, certificate trust/pin replacement, remove connection |
 | Launcher & remote | Home interception/reopen behavior, helper consent and Accessibility status |
 | Maintenance | Log retention/download/size, free-memory display, version/build information and Restart HAL |
-| Settings transfer | Selected version-1 settings-file import/export |
+| Settings transfer | Selected version-1 settings JSON, video libraries/playlists, appearance and other HAL preferences; optional uploaded-image archives |
 
 Each settings section has its own **Save** and **Reload saved settings**. Unsaved badges remain while you navigate. Saving one section preserves other drafts. A stale or unconfirmed save retains your edits and reports what to reload. **Apply to TV**, Undo and Restore belong to the dashboard draft. Videos have their own Save/Reload; appearance and weather changes invalidate a previously loaded background revision, so reload an old video draft before overwriting newer settings.
 
@@ -138,10 +138,14 @@ The address/QR popup appears on the TV. The command uses the office SHIELD; use 
 
 In the browser editor, open **Settings transfer → Import / export settings**.
 
-- **Export** using **Choose settings to export**. Check the settings you want, then select **Download settings file** to save `hal-settings.json`. The file reflects saved TV settings. Apply any dashboard edits you want included before downloading.
-- **Import** using **Import file**. Open a HAL version 1 settings JSON file, review the choices, then select **Import selected settings to TV** and confirm. Imported dashboard layouts replace Home. Older files containing only Assistant become Home; files containing both append Assistant views to the file’s Home layout before replacement. Home’s existing friendly-name overrides take priority when the old surfaces name the same entity differently. Camera and entity selections merge with the TV's existing choices, and selected logins replace the saved logins. A confirmed import reloads the Home draft from the TV and discards unapplied edits.
+- **Export** using **Choose settings to export**. Check the settings you want, then select **Download settings file**. Settings alone produce `hal-settings.json`. Selecting **Uploaded slideshow images** produces `hal-settings.zip`, containing that JSON and the uploaded files. Files reflect saved TV configuration; save any drafts you want included first.
+- **Import** using **Import file**. Open a version-1 HAL JSON file or a ZIP archive created by HAL, review the choices, then select **Import selected settings to TV** and confirm. Only sections present in the file and selected here change. Missing sections and missing fields keep their current values. Imported dashboard layouts replace Home. Older files containing only Assistant become Home; files containing both append Assistant views to the file’s Home layout before replacement. Home’s existing friendly-name overrides take priority when the old surfaces name the same entity differently. Cameras and entity selections merge, selected logins replace their saved values, and selected video libraries/playlists replace their corresponding saved lists. Confirmed imports reload dashboard, background and settings forms, discarding their unapplied edits.
 
-To copy settings to another HAL TV, open that TV's browser editor and import the downloaded file. Camera and login choices start unchecked because they can include credentials. Uploaded slideshow images, appearance, and artwork-source settings are outside the file's scope.
+Exports can include background video URLs, playlist membership/order/enabled flags, per-video playback flags, shuffle/timing/dimming, themes/card opacity/Apps collapse, weather forecasts, slideshow source/country/services, camera display/screensaver options, app visibility/order, Home-button options, diagnostics/log retention, legacy entity-display preferences, selected Home view and the saved Ping host. Home Apps-card content remains part of the dashboard layout. Importing camera options remaps IDs for cameras merged from the file; an unknown selected camera leaves the current selection in place.
+
+Camera/login/video-URL choices start unchecked because they can include passwords or private access tokens. Uploaded images are optional and also start unchecked. JSON and ZIP exports are **not encrypted**. Video exports contain links, not downloaded video files. Images merge with existing uploads within the 20-image/8-MB-per-image limits; existing archive IDs are reused on repeat imports. HAL validates each image. If an upload/import cannot be confirmed, check the reported status and image library before retrying; completed uploads can remain after an unconfirmed settings request.
+
+Android permissions, Android screensaver selection and power settings stay on the destination TV. Importing Launcher options requires confirming the Home-helper explanation. Runtime caches, saved media positions/shuffle history, crash-guard counters and layout restore checkpoints are not copied. Earlier JSON files remain supported and leave newly added settings sections untouched.
 
 ## Use the remote
 

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HAL Settings</title>
   <link rel="stylesheet" href="/editor.css">
+  <script src="/settings-archive.js" defer></script>
   <script src="/editor.js" defer></script>
   <script src="/videos.js" defer></script>
   <script src="/config.js" defer></script>
@@ -77,7 +78,7 @@
     <p id="video-status" role="status"></p>
     <details class="help-disclosure"><summary>Formats, privacy &amp; Android activation</summary>
       <p class="hint">Use direct HTTP(S) video files supported by your TV. Playback is muted. Webpage links, HLS/DASH and DRM are not supported. Unplayable videos fall back to artwork. URLs may contain private query tokens and are fetched by the TV.</p>
-      <p class="hint">Select HAL Artwork in Android TV’s screensaver settings. Android controls activation and sleep. Video settings save separately from dashboard drafts and are not included in settings-file exports.</p>
+      <p class="hint">Select HAL Artwork in Android TV’s screensaver settings. Android controls activation and sleep. Saved video URLs, playlists and playback settings can be selected in Settings transfer.</p>
     </details>
   </details>
   <details id="artwork-library">
@@ -102,11 +103,11 @@
   <section id="settings-panel" data-workspace-panel="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
   <details id="settings-transfer" inert>
     <summary>Import / export settings</summary>
-    <p class="hint">Export saved TV settings, or choose parts of a HAL settings JSON file to import. Browser drafts are not exported. Uploaded artwork and appearance settings are not included.</p>
-    <p class="hint">Camera addresses and integration logins can contain passwords or tokens. Those choices start unchecked. Files are not encrypted.</p>
+      <p class="hint">Export saved TV settings, including background video URLs and playlists, appearance, weather, artwork sources, camera options, app preferences, launcher and diagnostics. Optionally include uploaded slideshow images in a HAL ZIP archive. Images merge with existing uploads within the 20-image limit. Remote video files and browser drafts are not included. Missing or unselected sections stay unchanged when importing.</p>
+      <p class="hint">Camera addresses, video URLs and integration logins can contain passwords or tokens. Those choices start unchecked. Files are not encrypted. Android permissions, screensaver selection and power settings stay on the TV.</p>
     <div class="controls">
       <button id="settings-export-options">Choose settings to export</button>
-      <label>Import file <input id="settings-file" type="file" accept=".json,application/json"></label>
+      <label>Import file <input id="settings-file" type="file" accept=".json,.zip,application/json,application/zip"></label>
     </div>
     <fieldset id="settings-selection" hidden>
       <legend id="settings-selection-title"></legend>
