@@ -150,6 +150,7 @@
   }
   async function runAction(name, cameraId) {
     if (name === "restart" && !confirm("Restart HAL on the TV? This disconnects the web UI. Re-enable it from the gear menu or ADB afterward.")) return;
+    if (name !== "restart" && !confirm("Open this action on the TV? This leaves the current app and may interrupt playback. Normal settings saves stay in the background.")) return;
     const result = el("tv-action-status");
     const sourceForm = document.activeElement?.closest("form");
     const report = text => { if (result) result.textContent = text; if (sourceForm?.querySelector(".config-status")) status(sourceForm, text); };

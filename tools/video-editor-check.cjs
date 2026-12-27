@@ -111,6 +111,19 @@ async function configurationChecks() {
   const input = (section,key,value) => { const f=form(section), field=f.elements.namedItem(key); if(field.type==='checkbox') field.checked=value; else field.value=value; field.dispatchEvent(new Event('input',{bubbles:true})); field.dispatchEvent(new Event('change',{bubbles:true})); return field; };
   const save = async section => { form(section).requestSubmit(); await wait(()=>form(section).querySelector('.config-status').textContent==='Saved to this TV.').catch(e=>{throw new Error(section+': '+form(section).querySelector('.config-status').textContent+' invalid='+[...form(section).elements].filter(i=>i.validity&&!i.validity.valid).map(i=>i.name));}); };
   await wait(()=>!!form('weather'));
+  const originalConfirm = window.confirm, originalFetch = window.fetch;
+  let actionWarning = '', actionRequests = 0;
+  window.confirm = text => { actionWarning = text; return false; };
+  window.fetch = (...args) => {
+    if (args[1]?.method === 'POST' && JSON.parse(args[1].body || '{}').section === 'action') actionRequests++;
+    return originalFetch(...args);
+  };
+  try {
+    [...form('launcher').querySelectorAll('button')].find(b=>b.textContent==='Open Accessibility settings on TV').click();
+    await new Promise(resolve=>setTimeout(resolve,25));
+    expect(actionWarning.includes('interrupt playback'),'TV action did not explain playback interruption');
+    expect(actionRequests===0,'cancelled TV action reached the TV');
+  } finally { window.confirm = originalConfirm; window.fetch = originalFetch; }
   el('tab-weather').click();
   input('appearance','unfocusedOpacity','20');
   input('weather','dashboard','both'); input('weather','card','daily'); input('weather','screensaver','hourly');
