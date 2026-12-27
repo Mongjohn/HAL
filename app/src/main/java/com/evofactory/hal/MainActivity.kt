@@ -49,12 +49,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.Surface
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.util.UUID
 import kotlin.math.roundToInt
 
 // The panel next to the camera (Home Assistant or the other cameras) is at least this wide; it
@@ -80,7 +78,7 @@ class MainActivity : ComponentActivity() {
     private var selectedCamera by mutableStateOf("")
     private var homeFocusRequest by mutableIntStateOf(0)
     private var tab by mutableStateOf(HomeTab.Home)
-    private var dashboardEditorEnabled by mutableStateOf(false)
+    private val dashboardEditorEnabled get() = WebEditorService.enabled
     private var dashboardEditorInfoOpen by mutableStateOf(false)
     private var dashboardLayouts by mutableStateOf(DashboardLayouts())
     private var haServer by mutableStateOf(HaServer(""))
@@ -119,7 +117,7 @@ class MainActivity : ComponentActivity() {
     /** Explicit activity intent, also usable with adb shell am start. Does not persist across launches. */
     private fun handleEditorIntent(intent: Intent) {
         if (intent.action == "com.evofactory.hal.ENABLE_WEB_EDITOR") {
-            dashboardEditorEnabled = true
+            WebEditorService.enable(this)
             dashboardEditorInfoOpen = true
             intent.action = Intent.ACTION_MAIN
         }
@@ -129,6 +127,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (intent.action == ACTION_FOCUS_HAL_HOME) homeFocusRequest++
         handleEditorIntent(intent)
+        handleWebTvAction(intent)
         // Last time's list: the tiles and the selection are there from the first frame
         installed = prefs.installedApps.ifEmpty { null }
         order = prefs.order
@@ -273,11 +272,6 @@ class MainActivity : ComponentActivity() {
                             dashboardLayouts = migrated
                         }
                         prefs.assistantDashboardRetired = true
-                    }
-                    // The browser may read settings after a write but before the next composition.
-                    fun currentHomeLayout(): DashboardLayout {
-                        val current = dashboardLayouts.home
-                        return if (current == null || current == savedHome) homeLayout else current.migrateAppsCard(dockKeys)
                     }
                     var focusHomeSurface by remember { mutableStateOf<Int?>(null) }
                     var homeFallback by remember { mutableIntStateOf(0) }
@@ -460,7 +454,7 @@ class MainActivity : ComponentActivity() {
                                 webEditorEnabled = dashboardEditorEnabled,
                                 onToggleWebEditor = {
                                     if (dashboardEditorEnabled) {
-                                        dashboardEditorEnabled = false
+                                        WebEditorService.disable(this@MainActivity)
                                         dashboardEditorInfoOpen = false
                                     } else openDashboardEditor()
                                 },
@@ -606,42 +600,14 @@ class MainActivity : ComponentActivity() {
                             onClose = { fullScreenCamera = null },
                         )
                     }
-                    if (dashboardEditorEnabled) {
-                        DashboardEditor(
-                            haServer = haServer,
-                            layouts = { dashboardLayouts.copy(home = currentHomeLayout()) },
-                            savedLayouts = { dashboardLayouts },
-                            installedApps = all.orEmpty(),
-                            previousSurface = prefs::previousDashboardSurface,
-                            legacyDisplay = haDisplay,
-                            legacyEntities = haEntities,
-                            cameraVisible = camera != null,
-                            save = { next, previous, surface, restoring, encoded ->
-                                prefs.saveDashboardLayouts(next, previous, surface, restoring, encoded)
-                                dashboardLayouts = next
-                            },
-                            exportSettings = { settingsForExport(haConnection.entities, currentHomeLayout()) },
-                            importSettings = { applyImport(it, currentHomeLayout()) },
-                            videoBackgrounds = { videoBackgrounds },
-                            saveVideos = { next -> videoBackgrounds = next; prefs.videoBackgrounds = next },
-                            configurationChanged = {}, // Key-scoped preference observation owns the saved projection.
-                            tvAction = { name, id ->
-                                window.decorView.postDelayed({ when (name) {
-                                    "accessibility" -> openSystemSettings(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                    "screensaver" -> openScreensaverSettings()
-                                    "watch-next" -> requestPermissions(arrayOf(READ_TV_LISTINGS), 0)
-                                    "camera-test" -> webCameraTest = id
-                                    "restart" -> restartApp()
-                                } }, 750)
-                            },
-                            showInfo = dashboardEditorInfoOpen,
-                            onDismissInfo = { dashboardEditorInfoOpen = false },
-                            onStartFailed = { message ->
-                                dashboardEditorEnabled = false
+                    if (dashboardEditorInfoOpen) {
+                        WebEditorService.url?.let { DashboardEditorInfo(it) { dashboardEditorInfoOpen = false } }
+                        WebEditorService.error?.let { message ->
+                            LaunchedEffect(message) {
                                 dashboardEditorInfoOpen = false
                                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                            },
-                        )
+                            }
+                        }
                     }
                     cameras.firstOrNull { it.id == webCameraTest }?.let { test ->
                         CameraTestDialog(test.name, test.url, test.substreamUrl, test.useAudio, test.useSubstreamAudio,
@@ -672,10 +638,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    private fun revokeHaLogin(server: HaServer) {
-        lifecycleScope.launch { haRevoke(server) }
     }
 
     private fun reloadWebConfiguration(key: String?) {
@@ -713,82 +675,6 @@ class MainActivity : ComponentActivity() {
         if (previousArtwork != artworkSettings) scheduleArtwork(this, artworkSettings, settingsChanged = true)
     }
 
-    private fun settingsForExport(entities: Map<String, HaEntity>, home: DashboardLayout) = SettingsFile(
-        cameras = cameras,
-        login = haServer.takeIf { it.isSet },
-        username = prefs.haUsername,
-        sensors = haEntities.filterNot(::isHaAction).map { NamedEntity(it, entities[it]?.name ?: it) },
-        actions = (haEntities.filter(::isHaAction) + haTopBar).distinct().map { NamedEntity(it, entities[it]?.name ?: it) },
-        order = haEntities, topBar = haTopBar,
-        dashboards = dashboardLayouts.copy(home = home),
-        frigate = frigate.takeIf { it.isSet },
-        options = settingsOptionsForExport(prefs),
-    )
-
-    /** Adds what's in the file. A camera whose name is already taken gets "(imported)" after its name. */
-    private fun applyImport(file: SettingsFile, currentHome: DashboardLayout) {
-        // The same camera, by its exact addresses, only takes the imported name. Each camera here
-        // matches one in the file; any more copies in the file aren't added.
-        val sameUrls = { a: Camera, b: Camera -> a.url == b.url && a.substreamUrl == b.substreamUrl }
-        val renamed = mutableMapOf<String, String>()
-        val new = mutableListOf<Camera>()
-        val cameraIds = mutableMapOf<String, String>()
-        file.cameras.forEach { camera ->
-            val same = cameras.filter { sameUrls(it, camera) }
-            val free = same.firstOrNull { it.id !in renamed }
-            when {
-                free != null -> { renamed[free.id] = camera.name; cameraIds[camera.id] = free.id }
-                same.isNotEmpty() -> cameraIds[camera.id] = same.first().id
-                else -> {
-                    val added = new.firstOrNull { sameUrls(it, camera) } ?: camera.copy(id = UUID.randomUUID().toString()).also { new += it }
-                    cameraIds[camera.id] = added.id
-                }
-            }
-        }
-        val names = cameras.filter { it.id !in renamed }.map { it.name }.toMutableSet()
-        fun uniqueName(wanted: String): String {
-            var name = wanted
-            while (name in names) name += " (imported)"
-            names += name
-            return name
-        }
-        val merged = cameras.map { camera -> renamed[camera.id]?.let { camera.copy(name = uniqueName(it)) } ?: camera } +
-            new.map { it.copy(name = uniqueName(it.name)) }
-        // All additional sections are validated against the destination before any preference write.
-        val importedOptions = settingsOptionsImportPlan(prefs, file, merged, cameraIds)
-        if (merged != cameras) saveCameras(merged)
-        file.login?.let { server ->
-            // A replaced username-and-password login is ended in Home Assistant
-            if (haServer.refreshToken != server.refreshToken) revokeHaLogin(haServer)
-            if (haServer != server) clearMediaImages()
-            haServer = server
-            prefs.saveHaLogin(server, file.username)
-        }
-        // Files from earlier versions: the sensors, then the actions, the first ones in the top bar
-        file.importedHaChoice(haEntities, haTopBar)?.let { (entities, topBar) -> saveHaChoice(entities, topBar) }
-        file.importedHomeLayout(currentHome)?.let { home ->
-            if (file.dashboards?.let { it.home != null || it.assistant != null } == true) {
-                saveDashboardLayouts(DashboardLayouts(home = home))
-                prefs.assistantDashboardRetired = true
-            } else saveDashboardLayouts(dashboardLayouts.copy(home = home))
-        }
-        file.frigate?.let(::saveFrigate)
-        prefs.applyImportedSettings(importedOptions)
-        if ("log_hours_kept" in importedOptions) AppLog.keepHours(prefs.logHoursKept)
-        Toast.makeText(this, "Settings imported", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun saveDashboardLayouts(value: DashboardLayouts) {
-        prefs.saveDashboardLayouts(value, dashboardLayouts)
-        dashboardLayouts = value
-    }
-
-    private fun saveHaChoice(entities: List<String>, topBar: List<String>) {
-        haEntities = entities
-        haTopBar = topBar
-        prefs.saveHaChoice(entities, topBar)
-    }
-
     private fun saveFrigate(value: FrigateServer) {
         frigate = value
         prefs.frigate = value
@@ -799,21 +685,30 @@ class MainActivity : ComponentActivity() {
         prefs.selectedCamera = camera.id
     }
 
-    private fun saveCameras(value: List<Camera>) {
-        cameras = value
-        prefs.cameras = value
-        pruneCameraSnapshots(this, value.flatMap { listOf(it.url, it.substreamUrl) })
-    }
-
     private fun updateReplaceHome() {
         replaceHome = prefs.replaceHome
         showFreeMemory = prefs.showFreeMemory
+    }
+
+    private fun handleWebTvAction(intent: Intent) {
+        if (intent.action != WebEditorService.TvAction) return
+        val name = intent.getStringExtra("action")
+        val id = intent.getStringExtra("camera").orEmpty()
+        intent.action = Intent.ACTION_MAIN
+        window.decorView.post { when (name) {
+            "accessibility" -> openSystemSettings(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            "screensaver" -> openScreensaverSettings()
+            "watch-next" -> requestPermissions(arrayOf(READ_TV_LISTINGS), 0)
+            "camera-test" -> webCameraTest = id
+            "restart" -> restartApp()
+        } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == ACTION_FOCUS_HAL_HOME) homeFocusRequest++
         handleEditorIntent(intent)
+        handleWebTvAction(intent)
     }
 
     override fun onResume() {
@@ -845,7 +740,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openDashboardEditor() {
         dashboardEditorInfoOpen = true
-        dashboardEditorEnabled = true
+        WebEditorService.enable(this)
     }
 
     override fun onDestroy() {

@@ -55,7 +55,7 @@ Each settings section has its own **Save** and **Reload saved settings**. Unsave
 
 Saved passwords, tokens and camera stream addresses are not returned in the ordinary configuration response. An empty replacement field keeps the saved credential/address for the same connection or camera; use **Remove saved substream**, **Log out**, **Remove Frigate connection** or **Delete camera** for removal. A new server or username requires its own credentials. Connect verifies the integration before saving. The password used for Home Assistant login is not stored; Frigate's password is stored on the TV. To replace a Frigate certificate, explicitly check the trust option before connecting.
 
-**Open on TV** / **Test streams on TV** actions are available in the relevant sections. Android Accessibility permission, Watch Next permission and screensaver selection still require the TV remote. Opening Android settings can suspend the web listener until HAL returns; your browser drafts remain. Save camera streams before running a TV playback test. **Restart HAL on TV** warns before disconnecting; enable the web UI again from the gear menu or ADB after restart. HAL never writes Android screensaver/power settings or grants permissions automatically.
+**Open on TV** / **Test streams on TV** actions are available in the relevant sections. Android Accessibility permission, Watch Next permission and screensaver selection still require the TV remote. Open/Run on TV actions ask for confirmation because they leave the current player and can interrupt playback. Ordinary browser editing and settings saves keep the player in front; the editor remains available over Android settings. Save camera streams before running a TV playback test. **Restart HAL on TV** warns before disconnecting; enable the web UI again from the gear menu or ADB after restart. HAL never writes Android screensaver/power settings or grants permissions automatically.
 
 If HAL cannot read damaged saved camera settings, the launcher remains available and the web **Cameras** section explains how to repair them. The original data stays on the TV; saving repaired cameras preserves a private recovery copy and leaves other settings unchanged.
 
@@ -89,13 +89,13 @@ The clock follows the TV’s language and 12/24-hour setting. Weather uses an av
 
 Android dismisses the system screensaver on input and decides which app to restore. HAL Helper consumes a Home wake press through repeats/release so it does not also open HAL or change the focused card. Power and sleep remain system actions. The launcher’s composed dashboard, menus, forms and selection are retained while Android covers it; Android can still reclaim its process. The system service can start without the launcher and loads its saved configuration independently.
 
-An already enabled HAL web editor remains reachable during HAL Artwork, including when it starts over another app, as long as its launcher session is still alive. It is not an always-on server: cold-starting the screensaver does not enable the editor. Dismissing the screensaver back to another app suspends the listener again.
+An explicitly enabled HAL web editor remains reachable during HAL Artwork and other apps, including when the screensaver returns to a player. Cold-starting the screensaver does not enable the editor. The listener runs in a separate, silent foreground service until disabled or the HAL process stops.
 
 ## When HAL is hidden
 
 HAL checks its live Home Assistant session with the HA API's ping/pong heartbeat. If HA stops answering for 30 seconds, HAL reports the connection loss and retries after five seconds. A lost TV connection does not necessarily mean the Home Assistant server is offline.
 
-When another app covers HAL, HAL suspends recurring UI work and network subscriptions, releases its live camera players and releases background video after a bounded 750 ms paused handoff, pauses Frigate playback and cancels artwork jobs. The shared Home Assistant connection also disconnects after a 750 ms handoff when neither the launcher nor artwork screensaver is visible. The enabled web editor becomes temporarily unavailable and resumes when HAL returns; HAL Artwork is the exception described above. Artwork refresh and live weather/media also run while that system screensaver is visible. HAL keeps the dashboard, focus and cached artwork ready for a Home press; optional app/artwork/editor refresh follows the first dashboard frame. The Home helper remains available. To prioritize a quick return, a paused Frigate clip retains its prepared player and may finish bounded buffering. This reduces background work rather than guaranteeing zero RAM use; Android controls process retention.
+When another app covers HAL, HAL suspends recurring UI work and network subscriptions, releases its live camera players and releases background video after a bounded 750 ms paused handoff, pauses Frigate playback and cancels artwork jobs. The shared Home Assistant connection also disconnects after a 750 ms handoff when neither the launcher nor artwork screensaver is visible. The explicitly enabled web editor is the exception: its small service keeps local HTTP available without activating the dashboard, camera/video players, artwork jobs or live HA subscriptions. Entity/app choices load once on browser demand, not on a background timer. Artwork refresh and live weather/media also run while that system screensaver is visible. HAL keeps the dashboard, focus and cached artwork ready for a Home press; optional app/artwork refresh follows the first dashboard frame. The Home helper remains available. To prioritize a quick return, a paused Frigate clip retains its prepared player and may finish bounded buffering. This reduces background work rather than guaranteeing zero RAM use; Android controls process retention.
 
 ## Privacy
 
@@ -118,7 +118,7 @@ HAL refreshes the app list when apps are installed, updated, removed or enabled/
 
 **Apply to TV** saves Home and records its previous layout. **Restore previous Home layout** consumes that restore point and replaces the open draft. Browser Undo still edits the draft. If HAL’s confirmation is lost, the draft stays open and the TV may already have received the change.
 
-Closing the QR popup leaves the editor enabled. The listener has no idle timeout while HAL or HAL Artwork is visible; it suspends while another app covers HAL without that screensaver and resumes on return. Toggle **Enable Web Editor** off in the cog menu to stop the listener. It remains tied to the launcher session and starts disabled after a fresh app launch. HAL and its dialogs allow Android’s selected screensaver to start normally.
+Closing the QR popup leaves the editor enabled, including while another app plays. The service has a silent ongoing Android notification with a Disable action and no idle timeout. Toggle **Enable Web Editor** off in the cog menu, use the notification action, or stop the service over ADB to close it. It is not enabled automatically after process death, force-stop or reboot, and cold-starting HAL does not turn it on. An Activity recreation does not end an existing service session. HAL and the editor do not hold wake locks, suppress Android’s screensaver or take audio focus.
 
 Open **Backgrounds → Slideshow artwork** in the web editor to upload or delete up to 20 JPEG, PNG, or WebP images, each at most 8 MB and 8192 pixels wide or tall. Changes take effect without Apply to TV. HAL stores them in its private `files/slideshow-artwork` directory. In **Backgrounds → Slideshow artwork**, turn on **Artwork slideshow** and **Use uploaded images**, then Save. Turn off **Use uploaded images** to use media artwork and configure country/subscriptions. If the selected source has no usable image, the background stays black and the dashboard remains visible.
 
@@ -126,13 +126,20 @@ The rotation is shuffled, with the last shown image deferred when another can lo
 
 ### Enable the web editor over ADB
 
-After connecting ADB, this explicit activity action opens HAL and enables the editor, whether HAL is already running or starting cold:
+To enable the editor on the **living room SHIELD without opening HAL or leaving the current player**:
 
 ```powershell
-adb -s 10.1.0.130:5555 shell am start -n com.evofactory.hal/.MainActivity -a com.evofactory.hal.ENABLE_WEB_EDITOR
+adb -s 10.1.0.140:5555 shell am start-foreground-service -n com.evofactory.hal/.WebEditorService -a com.evofactory.hal.ENABLE_WEB_EDITOR
 ```
 
-The address/QR popup appears on the TV. The command uses the office SHIELD; use the intended device’s explicit serial for another TV. It enables the same session-only listener as the cog toggle, with the same local-network request checks. It does not make the editor persistent across fresh launches or change Android’s screensaver settings. Cold ADB activation and the editor’s HTTP response were verified on the office SHIELD on 2026-11-23; repeating the action was delivered successfully to the running activity.
+Then open [the living room editor](http://10.1.0.140:8765). For office, use serial `10.1.0.130:5555` and [the office editor](http://10.1.0.130:8765). This explicit shell entry point is protected by Android’s DUMP permission; ordinary third-party apps cannot start it. The service has the same LAN/subnet/Host/Origin checks as the cog toggle and starts no activity, overlay or media session. To disable without leaving playback:
+
+```powershell
+adb -s 10.1.0.140:5555 shell am stopservice -n com.evofactory.hal/.WebEditorService
+```
+
+The older `am start -n com.evofactory.hal/.MainActivity -a com.evofactory.hal.ENABLE_WEB_EDITOR` command still opens HAL and its address/QR popup. Use the service command during playback. The same background-web-editor release is installed on both TVs. Office is verified with Plex and DR TV; living room is verified with a cold background service start during TV 2 Play streaming. Network address changes or Android stopping HAL can require enabling again. No automatic reboot start or Android screensaver/power setting change is added.
+
 
 ## Import and export settings
 
